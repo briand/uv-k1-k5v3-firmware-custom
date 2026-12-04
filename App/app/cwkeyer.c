@@ -835,7 +835,8 @@ CW_Action_t ptt_action(void)
     return action;
 }
 
-// Decodes the handkey modes' straight key, timed against the keyer speed (CWwpm).
+// Decodes a straight key (the handkey modes, and PTT in the USB paddle modes), timed
+// against the keyer speed (CWwpm).
 // Each threshold sits halfway between two nominal lengths: key-down from 2 dits is a
 // dah (dit 1, dah 3), and key-up ends the character at 2 dits (element gap 1, char
 // gap 3) and the word at 5 (char gap 3, word gap 7). A character shows as soon as its
@@ -854,6 +855,24 @@ static CW_Action_t HandkeyDecode(CW_Action_t action)
                && millis_since(s_hk_edge_ms) >= (s_hk_gap == CW_ELEMENT_INTER_CHAR_SPACE ? 2U : 5U) * s_dit_count) {
         CW_EncoderProcessElement(s_hk_gap);
         s_hk_gap = (s_hk_gap == CW_ELEMENT_INTER_CHAR_SPACE) ? CW_ELEMENT_INTER_WORD_SPACE : 0;
+    }
+    return action;
+}
+
+// The paddle FSMs' poll, for the PTT straight key in the USB paddle modes. Until the
+// paddle keys, the gap after the PTT's last element keeps being timed. A paddle
+// element ends the PTT's character, and the gaps after it are the paddle FSMs' to time.
+// The paddle FSMs only leave idle by keying, so while a PTT gap is being timed the
+// action here is NONE or CARRIER_ON.
+static CW_Action_t HandkeyUnderPaddle(CW_Action_t action)
+{
+    if (s_hk_gap) {
+        if (action == CW_ACTION_CARRIER_ON) {
+            CW_EncoderProcessElement(CW_ELEMENT_INTER_CHAR_SPACE);
+            s_hk_gap = 0;
+        } else {
+            HandkeyDecode(action);  // NONE
+        }
     }
     return action;
 }
@@ -1038,14 +1057,23 @@ CW_Action_t CW_HandleState(void)
 
     // USB port paddle modes: PTT is a straight key next to the paddle, so a proper
     // roger can be sent by hand. It takes over whenever the paddle isn't keying an
-    // element and keeps the carrier until it's released; the paddle FSMs wait under
-    // it and pick up where they were. Its elements aren't decoded, as they'd land in
-    // the middle of the paddle's character.
+    // element and keeps the carrier until it's released. It's decoded like HandKey,
+    // and changing keys always ends the character: here when PTT takes over from the
+    // paddle, in HandkeyUnderPaddle when the paddle takes back over.
     if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT)
         && (s_last_handkey_ptt
             || (GPIO_IsPttPressed() && s_KeyerFSMState != CWK_STATE_ACTIVE_ELEMENT
                 && s_bug_state != BUG_STATE_DIT_ELEMENT && s_bug_state != BUG_STATE_DAH_HOLD))) {
-        action = ptt_action();
+        if (!s_last_handkey_ptt && s_hk_gap != CW_ELEMENT_INTER_CHAR_SPACE) {
+            // Taking over from the paddle: end its character, and start the paddle
+            // FSMs over from idle so a gap they were timing (or an element they
+            // remembered) can't land in the PTT's character when they resume. IDLE,
+            // not the reset's EMIT_NONE, which would drop the carrier for a poll.
+            CW_EncoderProcessElement(CW_ELEMENT_INTER_CHAR_SPACE);
+            CW_KeyerResetRuntime();
+            s_KeyerFSMState = CWK_STATE_IDLE;
+        }
+        action = HandkeyDecode(ptt_action());
         // The release debounce is shared with the bug's dah: don't hand it a stale one
         if (!s_last_handkey_ptt)
             s_handkey_release_pending = false;
@@ -1054,7 +1082,7 @@ CW_Action_t CW_HandleState(void)
 
     // Semi-automatic bug keyer runs its own FSM
     if (gEeprom.CW_KEYER_MODE == CW_IAMBIC_MODE_BUG) {
-        return CW_HandleBugState();
+        return HandkeyUnderPaddle(CW_HandleBugState());
     }
 
     // Input struct - will be sampled at appropriate times in each state
@@ -1357,5 +1385,5 @@ CW_Action_t CW_HandleState(void)
 		break;
 	}
 
-	return action;
+	return HandkeyUnderPaddle(action);
 }
