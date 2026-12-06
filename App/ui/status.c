@@ -18,6 +18,9 @@
 
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#ifdef ENABLE_CW_MODULATOR
+#include "app/cwkeyer.h"
+#endif
 #ifdef ENABLE_CODE_PRACTICE
 #include "app/cpo.h"
 #endif
@@ -343,7 +346,8 @@ void UI_DisplayStatus()
 #if defined(ENABLE_VOX) || defined(ENABLE_CW_MODULATOR)
     // VOX / BK indicator — shared position
     #ifdef ENABLE_CW_MODULATOR
-    if (gCurrentVfo->Modulation == MODULATION_CW && gEeprom.CW_BREAKIN_ENABLE
+    if ((gCurrentVfo->Modulation == MODULATION_CW || RADIO_IsFmc(gCurrentVfo->Modulation))
+        && gEeprom.CW_BREAKIN_ENABLE
     #ifdef ENABLE_CODE_PRACTICE
         && !gCW_CpoActive  // practice never sends RF, so BK would only confuse
     #endif
@@ -355,7 +359,9 @@ void UI_DisplayStatus()
     #endif
     #ifdef ENABLE_VOX
     #ifdef ENABLE_CW_MODULATOR
-    if (gEeprom.VOX_SWITCH && gCurrentVfo->Modulation != MODULATION_CW) {
+    // FMC never runs mic VOX (RADIO_SetupRegisters enables it for FM only)
+    if (gEeprom.VOX_SWITCH && gCurrentVfo->Modulation != MODULATION_CW
+        && !RADIO_IsFmc(gCurrentVfo->Modulation)) {
     #else
     if (gEeprom.VOX_SWITCH) {
     #endif
@@ -367,10 +373,10 @@ void UI_DisplayStatus()
 #endif
 
 #ifdef ENABLE_CW_MODULATOR
-    // In CW the keyer owns PTT, so the main PTT handler (and with it the
-    // Classic/OnePush distinction) never runs. Its slot shows the key input
-    // instead, starting two columns early since it can be 17 wide.
-    const bool showKeyInput = !gAirCopyBootMode && gTxVfo->Modulation == MODULATION_CW;
+    // In CW (and FMC with break-in) the keyer owns PTT, so the main PTT handler
+    // (and with it the Classic/OnePush distinction) never runs. Its slot shows the
+    // key input instead, starting two columns early since it can be 17 wide.
+    const bool showKeyInput = !gAirCopyBootMode && CW_KeyerWanted();
     if (showKeyInput) {
         DrawCwKeyInput(line + x - 2u);
         x1 = x + 16u;

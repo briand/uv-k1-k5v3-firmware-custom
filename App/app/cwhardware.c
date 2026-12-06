@@ -21,6 +21,7 @@
 
 #include "misc.h"
 #include "app/cwhardware.h"
+#include "app/cwkeyer.h"
 #include "settings.h"
 #include "audio.h"
 #ifdef ENABLE_CODE_PRACTICE
@@ -532,7 +533,7 @@ void CW_ReadKeys(CW_Input *in)
     // USB port paddle modes: PTT is a straight key next to the paddle. cwkeyer.c
     // keys it; it's read here so playback stops on it too, behind the same lockout.
     bool n_ptt = (gEeprom.CW_KEY_INPUT & (CW_KEY_FLAG_USB_PORT | CW_KEY_FLAG_NO_KEYER)) == CW_KEY_FLAG_USB_PORT
-        && GPIO_IsPttPressed();
+        && CW_PttIsKey() && GPIO_IsPttPressed();  // FMC: PTT is voice there
 
     if (CW_KeyInputLockedOut(n_dit || n_dah || n_ptt)) {
         n_dit = false;

@@ -616,6 +616,9 @@ def _nr7y_schema_from_image(img):
 NR7Y_FILTER_LIST = ["Wide", "Narrow"]
 NR7Y_MOD_USB = 2
 NR7Y_MOD_CW = 3
+# FMC (FM with the CW keyer on top) has no CHIRP mode of its own. It shows as FM
+# or NFM, and writing an FM-family name back keeps a stored FMC channel FMC.
+NR7Y_MOD_FMC = 4
 
 # modulation -> (wide mode name, narrow mode name)
 _NR7Y_MODE_NAME = {
@@ -623,6 +626,7 @@ _NR7Y_MODE_NAME = {
     1: ("AM", "NAM"),
     NR7Y_MOD_USB: ("USB", "USB"),
     NR7Y_MOD_CW: ("CW", "CW"),
+    NR7Y_MOD_FMC: ("FM", "NFM"),
 }
 
 # mode name -> (modulation, the filter bit the name fixes, or None where the
@@ -1062,6 +1066,11 @@ _NR7Y_CW_HANG_10MS_MIN = 1
 _NR7Y_CW_HANG_10MS_MAX = 200
 _NR7Y_CW_HANG_10MS_DEFAULT = 30
 
+# FMC hang time in 10 ms units, mirrors FMC_HANG_10MS_* in App/settings.h
+_NR7Y_FMC_HANG_10MS_MIN = 1
+_NR7Y_FMC_HANG_10MS_MAX = 250
+_NR7Y_FMC_HANG_10MS_DEFAULT = 150
+
 # CW settings, one byte each from _NR7Y_CW_SETTINGS_ADDR: name -> (offset, min,
 # max, default), the same as s_cw_settings_limits in App/settings.c. A byte out
 # of range reads as the default.
@@ -1081,8 +1090,10 @@ _NR7Y_CW_FIELDS = {
     "farnsworth_auto": (10, 0, 1, 0),
     "roger_type":      (11, 0, len(_NR7Y_CW_ROGER_TYPES) - 1, 0),
     "display":         (12, 0, len(_NR7Y_CW_DISPLAY_OPTS) - 1, 0),
+    "fmc_hang_10ms":   (13, _NR7Y_FMC_HANG_10MS_MIN, _NR7Y_FMC_HANG_10MS_MAX,
+                        _NR7Y_FMC_HANG_10MS_DEFAULT),
 }
-_NR7Y_CW_SETTINGS_SIZE = 13
+_NR7Y_CW_SETTINGS_SIZE = 14
 
 
 def _nr7y_unpack_v1_cw_settings(old):
@@ -1898,6 +1909,10 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         stored = None
         if int(_mem_chan.freq) not in (0, 0xFFFFFFFF):
             stored = (int(_mem_chan.modulation), int(_mem_chan.bandwidth))
+
+        # FMC reads as FM; an FM name written back leaves it FMC
+        if mod == 0 and stored is not None and stored[0] == NR7Y_MOD_FMC:
+            mod = NR7Y_MOD_FMC
 
         _mem_chan.modulation = mod
         _mem_chan.bandwidth = _nr7y_resolve_filter(mod, name_bit, column_bit,
@@ -4455,6 +4470,19 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         except Exception as e:
             LOG.error("CW hang time: %s", e)
 
+        # FMC hang time
+        try:
+            hang = self._cw_get("fmc_hang_10ms") * 10
+            rs_hang = RadioSetting("fmc_hang_ms", "FMC Hang Time (ms) (FMChng)",
+                                   RadioSettingValueInteger(_NR7Y_FMC_HANG_10MS_MIN * 10,
+                                                            _NR7Y_FMC_HANG_10MS_MAX * 10,
+                                                            hang, 10))
+            rs_hang.set_doc("FMC (keyed tone over FM): how long TX stays up after "
+                            "the last element (10-2500 ms in 10 ms steps, default 1500)")
+            cw.append(rs_hang)
+        except Exception as e:
+            LOG.error("FMC hang time: %s", e)
+
         # CW decode display duration
         try:
             disp = self._cw_get("display")
@@ -4637,6 +4665,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                              _NR7Y_CW_ROGER_TYPES.index(str(element.value)))
             elif name == "cw_hang_ms":
                 self._cw_set("hang_10ms", int(element.value) // 10)
+            elif name == "fmc_hang_ms":
+                self._cw_set("fmc_hang_10ms", int(element.value) // 10)
             elif name == "cw_display":
                 self._cw_set("display",
                              _NR7Y_CW_DISPLAY_OPTS.index(str(element.value)))

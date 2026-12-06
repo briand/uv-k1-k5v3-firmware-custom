@@ -422,7 +422,7 @@ void ACTION_SwitchDemodul(void)
 #ifdef ENABLE_CW_MODULATOR
 	// Arm/dearm keyer ownership immediately so a very quick PTT press after
 	// switching to CW cannot beat deferred reconfigure/save paths.
-	CW_KeyerReconfigure(gTxVfo->Modulation == MODULATION_CW);
+	CW_KeyerReconfigure(CW_KeyerWanted());
 
 	// CW/USB default to monitor mode (open squelch); other modes start squelched.
 	gMonitor = (gTxVfo->Modulation == MODULATION_CW ||
@@ -717,7 +717,7 @@ void ACTION_FM(void)
 
 #ifdef ENABLE_CW_MODULATOR
             // Re-arm the keyer if we're returning to a CW channel.
-            CW_KeyerReconfigure(gTxVfo->Modulation == MODULATION_CW);
+            CW_KeyerReconfigure(CW_KeyerWanted());
 #endif
 
 #ifdef ENABLE_VOX
@@ -866,18 +866,16 @@ static void ACTION_RepeatCWMsg4(void)
 	CW_StartMacroPlayback(3, true);
 }
 
-// Same toggle as F+7 in CW; the status bar icon shows the new state
+// Same toggle as a long press of 7 in CW and FMC; the status bar icon shows the new state
 static void ACTION_CWBreakIn(void)
 {
-	gEeprom.CW_BREAKIN_ENABLE = !gEeprom.CW_BREAKIN_ENABLE;
-	gRequestSaveSettings = true;
-	gUpdateStatus = true;
+	CW_SetBreakIn(!gEeprom.CW_BREAKIN_ENABLE);
 }
 
 static void ACTION_CWProperRoger(void)
 {
-	// playback only drives the keyer in CW mode, same rule as playing from the menu
-	if (gTxVfo->Modulation != MODULATION_CW) {
+	// playback only drives the keyer in CW (or FMC with break-in), same rule as the menu
+	if (!CW_KeyerWanted()) {
 		gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
 		return;
 	}

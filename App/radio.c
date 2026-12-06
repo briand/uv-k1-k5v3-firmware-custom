@@ -65,6 +65,10 @@ const char gModulationStr[MODULATION_UKNOWN][4] = {
 	[MODULATION_CW]="CW",
 #endif
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	[MODULATION_FMC]="FMC",
+#endif
+
 #ifdef ENABLE_BYP_RAW_DEMODULATORS
     [MODULATION_BYP]="BYP",
     [MODULATION_RAW]="RAW"
@@ -849,8 +853,8 @@ void RADIO_SelectVfos(void)
 
     #ifdef ENABLE_CW_MODULATOR
     // Set gMonitor default for CW and USB/SSB: open squelch by default.
-    // CW_KeyerReconfigure is always called (false = deactivate when not CW).
-    CW_KeyerReconfigure(gTxVfo->Modulation == MODULATION_CW);
+    // CW_KeyerReconfigure is always called (false = deactivate when the keyer is not wanted).
+    CW_KeyerReconfigure(CW_KeyerWanted());
     gMonitor = (gRxVfo->Modulation == MODULATION_CW ||
                 gRxVfo->Modulation == MODULATION_USB);
 #endif
@@ -907,7 +911,7 @@ BK4819_FilterBandwidth_t RADIO_FilterFor(ModulationMode_t mod, bool narrow)
 // holds. The BK4829 driver ignores it; it is kept for the BK4819 API.
 void RADIO_ApplyFilter(ModulationMode_t mod, bool narrow)
 {
-    BK4819_SetFilterBandwidth(RADIO_FilterFor(mod, narrow), mod != MODULATION_FM);
+    BK4819_SetFilterBandwidth(RADIO_FilterFor(mod, narrow), !RADIO_IsFmAudio(mod));
 }
 
 // The bit a channel takes when its modulation changes: narrow for CW, wide for
@@ -1003,7 +1007,7 @@ void RADIO_SetupRegisters(bool switchToForeground)
         if (!IS_NOAA_CHANNEL(gRxVfo->CHANNEL_SAVE))
     #endif
     {
-        if (gRxVfo->Modulation == MODULATION_FM)
+        if (RADIO_IsFmAudio(gRxVfo->Modulation))
         {   // FM
             uint8_t CodeType = gRxVfo->pRX->CodeType;
             uint8_t Code     = gRxVfo->pRX->Code;
@@ -1079,7 +1083,7 @@ void RADIO_SetupRegisters(bool switchToForeground)
     }
 
     // RX expander
-    BK4819_SetCompander((gRxVfo->Modulation == MODULATION_FM && gRxVfo->Compander >= 2) ? gRxVfo->Compander : 0);
+    BK4819_SetCompander((RADIO_IsFmAudio(gRxVfo->Modulation) && gRxVfo->Compander >= 2) ? gRxVfo->Compander : 0);
 
 #ifdef ENABLE_DTMF
     BK4819_EnableDTMF();
@@ -1170,7 +1174,7 @@ static void RADIO_SetTxParametersEx(bool fm)
 	else
 #endif
     // TX compressor
-    BK4819_SetCompander((gRxVfo->Modulation == MODULATION_FM && (gRxVfo->Compander == 1 || gRxVfo->Compander >= 3)) ? gRxVfo->Compander : 0);
+    BK4819_SetCompander((RADIO_IsFmAudio(gRxVfo->Modulation) && (gRxVfo->Compander == 1 || gRxVfo->Compander >= 3)) ? gRxVfo->Compander : 0);
 
     BK4819_PrepareTransmit();
 
@@ -1342,7 +1346,7 @@ void RADIO_SetModulation(ModulationMode_t modulation)
 	#endif
 		) ? 0 : 0x2AAB);
 	
-    BK4819_SetRegValue(afcDisableRegSpec, modulation != MODULATION_FM);
+    BK4819_SetRegValue(afcDisableRegSpec, !RADIO_IsFmAudio(modulation));
 
     RADIO_SetupAGC(modulation == MODULATION_AM, false);
 }
@@ -1547,6 +1551,10 @@ void RADIO_SendEndOfTransmission(void)
 #else
 	if (gTxVfo->Modulation != MODULATION_USB) {
 #endif
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    // keyed FMC sends its own K or roger in CW; its voice transmissions still get one
+    if (gCW_State == CW_INACTIVE)
+#endif
     BK4819_PlayRoger(Bandwidth);
 #ifdef ENABLE_DTMF
     DTMF_SendEndOfTransmission();
@@ -1605,5 +1613,40 @@ void RADIO_CW_Suspend(void)
 	
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+}
+#endif
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+// Tone1 tuning gain while keying FMC, which sets the tone's deviation. The 1750 Hz
+// burst's value for now; to be measured and tuned for ~2.5-3 kHz on a wide channel.
+#define FMC_TONE_GAIN  66
+
+void RADIO_FMC_BeginTx(void)
+{
+	// The same sequence as BK4819_TransmitTone (the 1750 Hz burst), run right after
+	// FUNCTION_Transmit has set up FM TX, sub-audio and power, without its 50 ms wait
+	BK4819_EnterTxMute();
+	BK4819_SetScrambleFrequencyControlWord(0);  // REG_71: Tone1 at 0 Hz, silent carrier
+	BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(FMC_TONE_GAIN));
+	BK4819_EnableTXLink();                      // mic ADC off: only Tone1 modulates
+
+	// Tone1's gain is the deviation here, so the sidetone level is the AF DAC gain
+	// alone (about 2 dB a step), and level 0 mutes the loopback
+	const uint8_t level = gEeprom.CW_SIDETONE_LEVEL;
+	BK4819_SetAfDacGain(level > CW_SIDETONE_LEVEL_MAX ? CW_SIDETONE_LEVEL_MAX : level);
+	// ALAM, as CW's sidetone: it stays audible with the TX audio muted, which the
+	// key-up cue relies on to keep its notes off the air
+	BK4819_SetAF(level ? BK4819_AF_ALAM : BK4819_AF_MUTE);
+
+	// RADIO_SetTxParameters closed the audio path for FM TX; the sidetone needs it
+	AUDIO_AudioPathOn();
+	gEnableSpeaker = true;
+
+	BK4819_ExitTxMute();
+}
+
+void RADIO_FMC_Tone(bool on)
+{
+	BK4819_SetScrambleFrequencyControlWord(on ? gEeprom.CW_TONE_FREQUENCY * 10 : 0);
 }
 #endif

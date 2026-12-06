@@ -215,6 +215,12 @@ enable_feature(ENABLE_FEAT_NR7Y_CPO
     app/cpocall.c
     ui/cpo.c
 )
+# FMC: FM with the CW keyer on top, keying a tone over FM (requires CW)
+if(ENABLE_FEAT_NR7Y_FMC AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_FMC requires ENABLE_FEAT_NR7Y_CW")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_FMC)
+
 # Millis support
 enable_feature(ENABLE_MILLIS
     driver/millis.c

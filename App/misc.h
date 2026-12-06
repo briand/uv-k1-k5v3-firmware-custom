@@ -506,6 +506,14 @@ static inline bool SerialConfigInProgress() { return gSerialConfigCountDown_500m
 	} CW_State_t;
 
 	extern volatile CW_State_t            gCW_State;
+
+	// True while the keyer has FMC's transmitter: outside CW, gCW_State only leaves
+	// CW_INACTIVE for keyed FMC. Always false in builds without FMC.
+	#ifdef ENABLE_FEAT_NR7Y_FMC
+	#define CW_FmcKeyed()  (gCW_State != CW_INACTIVE)
+	#else
+	#define CW_FmcKeyed()  false
+	#endif
 	extern volatile bool                  gCW_KeyerUsingSD1;
 	extern volatile bool				  gCW_KeyerManagesPtt;
 	extern volatile bool                  gCW_CrossMode;

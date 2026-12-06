@@ -25,6 +25,16 @@
 // Handles CW keyer actions: carrier on/off/hold, suspend/resume, local sidetone.
 void CW_AppUpdate(void);
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+// FMC's key-up cue on the wake press. On for now; meant to become a menu setting.
+extern bool gFMC_KeyupCue;
+#endif
+
+// Set break-in (long press of 7, the CWbkin menu, the CW BK key action) and save it. In FMC,
+// break-in decides whether the keyer runs at all, so it takes over or hands back
+// the key inputs and PTT right away; turning it off mid-transmission ends it.
+void CW_SetBreakIn(bool on);
+
 // End CW transmission immediately.
 // Unlike the normal PTT release path, this does NOT honor RTTE
 // (Repeater Tail Tone Elimination is invalid for CW).

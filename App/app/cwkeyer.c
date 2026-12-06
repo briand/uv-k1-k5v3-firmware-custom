@@ -207,10 +207,41 @@ void CW_KeyerReconfigure(bool enable)
     }
 
     // take over PTT and SIDE1 (if was or is in the INPUT set) immediately
-    gCW_KeyerManagesPtt = true;
+    gCW_KeyerManagesPtt = CW_PttIsKey();
     gCW_KeyerUsingSD1 |= gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_SIDE1;
     s_cfg_dirty = true; // Defer init until idle or gap
 }
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+bool CW_KeyerWanted(void)
+{
+    if (gTxVfo->Modulation == MODULATION_FMC)
+        return gEeprom.CW_BREAKIN_ENABLE;
+    return gTxVfo->Modulation == MODULATION_CW;
+}
+
+bool CW_PttIsKey(void)
+{
+    return !(gTxVfo->Modulation == MODULATION_FMC && (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT));
+}
+
+bool CW_KeyerAnyKeyDown(void)
+{
+    const uint8_t mode = gEeprom.CW_KEY_INPUT;
+    bool a = false, b = false;
+    if (!CW_ReadKeysForMode(mode, &a, &b)) {
+        // PTT Handkey, USB Port Handkey
+        if (mode & CW_KEY_FLAG_USB_PORT)
+            CW_ReadUSBPaddleRaw(&a, &b);
+        else
+            a = GPIO_IsPttPressed();
+    }
+    // the USB port modes' PTT straight key (not in FMC, where PTT is voice)
+    if ((mode & CW_KEY_FLAG_USB_PORT) && CW_PttIsKey() && GPIO_IsPttPressed())
+        a = true;
+    return a || b;
+}
+#endif
 
 // Sidetone gain curve: level 0 is off (handled by BK4819_REG_70_TONE1_VALUE).
 // The Tone1 tuning gain alone bottoms out at 1, which is still loud with the volume
@@ -338,7 +369,7 @@ static void CW_KeyerInit()
     gCW_KeyerUsingSD1 = (key_input_mode & CW_KEY_FLAG_SIDE1) != 0;
     s_last_key_input_mode = key_input_mode;
     s_enable_keyer = true;
-    gCW_KeyerManagesPtt = true;
+    gCW_KeyerManagesPtt = CW_PttIsKey();
 }
 
 // --- Macro playback API implementation ---
@@ -773,11 +804,11 @@ CW_Action_t ptt_action(void)
     if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) {
         // USB port: PTT is a straight key next to the USB key, for a proper roger
         // sent by hand. In USB Port Handkey either pin is one too; the paddle modes
-        // leave the pins to the keyer (see CW_HandleState).
+        // leave the pins to the keyer (see CW_HandleState). FMC keeps PTT for voice.
         bool tip = false, ring = false;
         if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_NO_KEYER)
             CW_ReadUSBPaddleRaw(&tip, &ring);
-        ptt = tip || ring || GPIO_IsPttPressed();
+        ptt = tip || ring || (CW_PttIsKey() && GPIO_IsPttPressed());
         if (CW_KeyInputLockedOut(ptt))
             ptt = false;
     } else if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_PORT_GROUND) {
@@ -1018,8 +1049,8 @@ CW_Action_t CW_HandleState(void)
     // roger can be sent by hand. It takes over whenever the paddle isn't keying an
     // element and keeps the carrier until it's released; the paddle FSMs wait under
     // it and pick up where they were. Its elements aren't decoded, the same as the
-    // handkey modes.
-    if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT)
+    // handkey modes. In FMC, PTT stays the voice PTT instead.
+    if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) && CW_PttIsKey()
         && (s_last_handkey_ptt
             || (GPIO_IsPttPressed() && s_KeyerFSMState != CWK_STATE_ACTIVE_ELEMENT
                 && s_bug_state != BUG_STATE_DIT_ELEMENT && s_bug_state != BUG_STATE_DAH_HOLD))) {

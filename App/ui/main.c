@@ -2706,7 +2706,7 @@ void UI_DisplayMain(void)
 #ifdef ENABLE_AUDIO_BAR
         if (gSetting_mic_bar && gCurrentFunction == FUNCTION_TRANSMIT 
 #ifdef ENABLE_CW_MODULATOR
-			&& gCurrentVfo->Modulation != MODULATION_CW
+			&& gCurrentVfo->Modulation != MODULATION_CW && !CW_FmcKeyed()  // not keyed FMC either
 #endif
 		) {	
             center_line = CENTER_LINE_AUDIO_BAR;
@@ -2716,7 +2716,7 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_CW_MODULATOR
-		if (gCurrentFunction == FUNCTION_TRANSMIT && gCurrentVfo->Modulation == MODULATION_CW && gCW_TX_Display[0] != 0)
+		if (gCurrentFunction == FUNCTION_TRANSMIT && (gCurrentVfo->Modulation == MODULATION_CW || CW_FmcKeyed()) && gCW_TX_Display[0] != 0)
 		{	// show CW characters being transmitted
 			center_line = CENTER_LINE_CW_DECODE;
                         DrawCWDecodeBar();

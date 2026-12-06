@@ -23,6 +23,7 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "app/cwmacro.h"
 	#include "app/cwhardware.h"
+	#include "app/cwapp.h"
 #endif
 #include "app/dtmf.h"
 #if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG) && defined(ENABLE_FMRADIO_EMBEDDED)
@@ -532,6 +533,13 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			*pMin = CW_HANG_10MS_MIN;  // 10 ms steps
 			*pMax = CW_HANG_10MS_MAX;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			*pMin = FMC_HANG_10MS_MIN;  // 10 ms steps
+			*pMax = FMC_HANG_10MS_MAX;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			*pMin = 0;
@@ -1085,12 +1093,18 @@ void MENU_AcceptSetting(void)
 			break;
 
 		case MENU_CW_BKIN:
-			gEeprom.CW_BREAKIN_ENABLE = gSubMenuSelection;  // 0=off, 1=on
+			CW_SetBreakIn(gSubMenuSelection);  // 0=off, 1=on
 			break;
 
 		case MENU_CW_HANG:
 			gEeprom.CW_HANG_10MS = gSubMenuSelection;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gEeprom.FMC_HANG_10MS = gSubMenuSelection;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			gEeprom.CW_DISPLAY_DURATION = gSubMenuSelection;
@@ -1125,7 +1139,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 1, user selected "record new"
 			if (gSubMenuSelection == 1) {
 				// Check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1139,7 +1153,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 2, user selected "play", 3 is "repeat"
 			else if (gSubMenuSelection == 2 || gSubMenuSelection == 3) {
 				// Check if we're in CW mode (playback requires CW mode active)
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					gCwNoKeyerError = true;
 					gSubMenuSelection = 0; // Reset selection to "show"
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1579,6 +1593,12 @@ void MENU_ShowCurrentSetting(void)
 		case MENU_CW_HANG:
 			gSubMenuSelection = gEeprom.CW_HANG_10MS;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gSubMenuSelection = gEeprom.FMC_HANG_10MS;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			gSubMenuSelection = gEeprom.CW_DISPLAY_DURATION;
@@ -2304,7 +2324,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
 			    && gSubMenuSelection == 1)
 			{
 				// User is confirming "record new?" - check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gFlagAcceptSetting = false;  // Don't accept the setting

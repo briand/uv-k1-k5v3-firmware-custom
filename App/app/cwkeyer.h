@@ -48,6 +48,24 @@ void CW_KeyerResetRuntime(void);
 // Optional: request reconfigure at next safe boundary (applied at gap or idle)
 void CW_KeyerReconfigure(bool enable);
 
+// CW_KeyerWanted: true when the TX VFO wants the keyer, CW or FMC with break-in on.
+// What to pass CW_KeyerReconfigure, and the gate for keyer-only features (macros,
+// roger). CW_PttIsKey: false in FMC's USB Port modes, where PTT stays the FM voice
+// PTT beside the paddle; true everywhere else the keyer runs, where PTT is a key.
+#ifdef ENABLE_FEAT_NR7Y_FMC
+bool CW_KeyerWanted(void);
+bool CW_PttIsKey(void);
+
+// Any key contact of the current input mode closed right now, read raw, without the
+// keyer FSMs or their debounce. FMC watches the wake press with it while the keyer
+// is held off, so the wake press never becomes an element.
+bool CW_KeyerAnyKeyDown(void);
+#else
+#include "radio.h"
+#define CW_KeyerWanted()  (gTxVfo->Modulation == MODULATION_CW)
+#define CW_PttIsKey()     true
+#endif
+
 // Check keyer inputs before mode change: returns true if inputs valid, false to abort
 // new_mode: The CW_KeyInputType_t mode to validate
 bool CW_CheckKeyerInputs(uint8_t new_mode);

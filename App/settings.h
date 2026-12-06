@@ -124,6 +124,13 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_HANG_10MS_MAX          200
 #define CW_HANG_10MS_DEFAULT      30
 
+// FMC hang time in 10 ms units (FMChng menu), longer than CW's because FMC's first
+// key press only keys the transmitter up. Max 250, not 255, so a blank byte (0xFF)
+// reads as the default.
+#define FMC_HANG_10MS_MIN         1
+#define FMC_HANG_10MS_MAX         250
+#define FMC_HANG_10MS_DEFAULT     150
+
 // Sidetone tone in 10s of Hz (CWfreq menu), 400-900 Hz in 50 Hz steps
 #define CW_TONE_MIN               40
 #define CW_TONE_MAX               90
@@ -135,8 +142,13 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_KEY_WPM_MAX            60
 #define CW_KEY_WPM_DEFAULT        18
 
-// Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS)
+// Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS). FMC's byte comes last,
+// so builds without FMC store the same layout, one byte short.
+#ifdef ENABLE_FEAT_NR7Y_FMC
+#define CW_SETTINGS_SIZE          14
+#else
 #define CW_SETTINGS_SIZE          13
+#endif
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
@@ -470,6 +482,9 @@ typedef struct {
 			uint8_t CW_FARNSWORTH_AUTO;       // copy practice narrows and widens the spacing on its own
 			uint8_t CW_ROGER_TYPE;            // proper roger type, CW_ROGER_TYPE_*
 			uint8_t CW_DISPLAY_DURATION;      // CW decode line timeout, CW_DISPLAY_*
+#ifdef ENABLE_FEAT_NR7Y_FMC
+			uint8_t FMC_HANG_10MS;            // FMC hang time in 10 ms units
+#endif
 		};
 		uint8_t CW_SETTINGS[CW_SETTINGS_SIZE];
 	};
@@ -560,8 +575,9 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +3  layout version
 //   +4  EEPROM schema (EEPROM_SCHEMA_*)
 //   +5  reserved (3)
-//   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140)
-//   +21 reserved for new gEeprom values (43)
+//   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140);
+//       +21 is FMC_HANG_10MS, which builds without FMC leave alone
+//   +22 reserved for new gEeprom values (42)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8
