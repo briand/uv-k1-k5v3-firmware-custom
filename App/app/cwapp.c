@@ -80,17 +80,197 @@ bool CW_LocalSidetoneHeld(void)
 	return s_local_sidetone_held;
 }
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+// FMC keying. The transmitter is FM's, carrier and PA up for the whole transmission;
+// keying only moves Tone1 between the CW pitch and 0 Hz. FM receivers and repeaters
+// miss the first fraction of a second of audio, so a transmission opens silent: the
+// first key press (the wake key-up) only keys TX up, and playback, which has no
+// wake press, waits out FMC_LEADIN_MS of silent carrier before its first element.
+#define FMC_LEADIN_MS  400
+#define FMC_WAKE_RELEASE_MS  20   // keys up this long ends the wake press (contact bounce)
+
+static bool     s_fmc_wake;           // TX up for the wake press: keying isn't heard yet
+static bool     s_fmc_tone;           // tone on
+static bool     s_fmc_leadin;         // playback is waiting out its lead-in
+static uint32_t s_fmc_up_ms;          // wake press: when its keys were last seen down
+static uint32_t s_fmc_leadin_ms;      // when the lead-in started
+
+// Key-up cue: a short rising two-note "ba-doop" on the wake press, telling the
+// operator TX is up but nothing is being sent yet. It plays on the sidetone's tone
+// generator, which in FMC also drives the modulator, so the TX audio is muted while
+// it plays. An experiment: the notes and lengths are constants to tune by ear.
+bool gFMC_KeyupCue = true;
+
+#define FMC_CUE_NOTE1_MS     150
+#define FMC_CUE_NOTE2_MS     150
+#define FMC_CUE_RATIO_NUM    3      // second note a fifth above the initial pitch;
+#define FMC_CUE_RATIO_DEN    2      // 126/100 is a major third (2^(1/3))
+
+static uint8_t  s_fmc_cue;            // 0 off, 1 first note, 2 second note
+static uint32_t s_fmc_cue_ms;         // when the current note started
+
+static void FmcCueStop(void)
+{
+	if (!s_fmc_cue)
+		return;
+	s_fmc_cue = 0;
+	BK4819_SetScrambleFrequencyControlWord(0);  // silent before the TX audio opens again
+	BK4819_ExitTxMute();
+}
+
+static void FmcCueStart(void)
+{
+	if (!gFMC_KeyupCue || gEeprom.CW_SIDETONE_LEVEL == 0)  // level 0 mutes the sidetone too
+		return;
+	BK4819_EnterTxMute();
+	BK4819_SetScrambleFrequencyControlWord(350);
+	s_fmc_cue = 1;
+	s_fmc_cue_ms = millis();
+}
+
+static void FmcCueTick(void)
+{
+	if (s_fmc_cue == 1 && millis_since(s_fmc_cue_ms) >= FMC_CUE_NOTE1_MS) {
+		BK4819_SetScrambleFrequencyControlWord(
+			350 * FMC_CUE_RATIO_NUM / FMC_CUE_RATIO_DEN);
+		s_fmc_cue = 2;
+		s_fmc_cue_ms = millis();
+	}
+	else if (s_fmc_cue == 2 && millis_since(s_fmc_cue_ms) >= FMC_CUE_NOTE2_MS) {
+		FmcCueStop();
+	}
+}
+
+static void FmcReset(void)
+{
+	FmcCueStop();
+	s_fmc_wake = false;
+	s_fmc_tone = false;
+	s_fmc_leadin = false;
+}
+
+// Key FM TX up silently. False if TX was refused (TX DISABLE, BAT LOW, ...).
+static bool FmcStartTx(void)
+{
+	FmcReset();
+	gPttIsPressed = true;
+	// Keyed from the start, so the TX screen FUNCTION_Transmit draws already leaves
+	// out the mic bar (there's no mic, and it reads Tone1 as very loud)
+	gCW_State = CW_TRANSMITTING;
+	RADIO_PrepareTX();  // FUNCTION_Transmit: FM TX, sub-audio, power, red LED
+	if (gCurrentFunction != FUNCTION_TRANSMIT) {
+		// nothing will clear PTT later, and a held PTT stops the VFO state from
+		// timing back to the frequency
+		gPttIsPressed = false;
+		gCW_State = CW_INACTIVE;
+		// RADIO_PrepareTX's refusal beep, which keyed FMC held back (AUDIO_PlayBeep)
+		AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
+		return false;
+	}
+	RADIO_FMC_BeginTx();
+	gCW_SuspendCounter_1ms = millis();
+	return true;
+}
+
+// Silence the sidetone before TX teardown. Tone1 is left enabled at 0 Hz: clearing
+// REG_70 pops on the speaker (see BK4819_SetupSquelch, which CW avoids the same way).
+// For an FM RX VFO the teardown clears it in BK4819_SetupSquelch, after
+// RADIO_SetupRegisters has switched the speaker amp off, where the pop isn't heard.
+static void FmcSilence(void)
+{
+	FmcReset();
+	BK4819_SetAF(BK4819_AF_MUTE);
+}
+
+// End keyed FMC the way FM's PTT release does: the CTCSS/DCS tail, then RTTE
+static void FmcEndTx(void)
+{
+	FmcSilence();
+	gPttIsPressed = false;
+	APP_HandleEndTransmission();             // gCW_State still set: no roger beep
+	gCW_State = CW_INACTIVE;
+#ifdef ENABLE_VOX
+	gVOX_NoiseDetected = false;
+#endif
+	RADIO_SetVfoState(VFO_STATE_NORMAL);  // only variables
+	RADIO_SelectVfos();                   // only variables
+}
+
+// While the wake press is held the keyer isn't polled; the raw contacts stand in for
+// it, held keys as HOLD_ON so the stuck-key guard still times them. Once they've
+// been up FMC_WAKE_RELEASE_MS the keyer starts again from a clean state.
+static CW_Action_t FmcWakePoll(void)
+{
+	if (CW_KeyerAnyKeyDown()) {
+		s_fmc_up_ms = millis();
+		return CW_ACTION_CARRIER_HOLD_ON;
+	}
+	if (millis_since(s_fmc_up_ms) >= FMC_WAKE_RELEASE_MS) {
+		s_fmc_wake = false;
+		CW_KeyerResetRuntime();
+		gCW_SuspendCounter_1ms = millis();  // the hang counts from the release
+	}
+	return CW_ACTION_NONE;
+}
+
+// The keyer's action, applied to FMC's transmitter
+static void FmcKeying(CW_Action_t action)
+{
+	switch (action) {
+		case CW_ACTION_CARRIER_ON:
+		case CW_ACTION_CARRIER_HOLD_ON:
+			gTxTimerCountdown_500ms = 0;
+			gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
+			if (gCW_State == CW_INACTIVE) {
+				if (!FmcStartTx())
+					return;
+				// this press only keys TX up: the keyer forgets it (no element, no
+				// decode, no paddle memory) and sits out until it's released
+				s_fmc_wake = true;
+				s_fmc_up_ms = millis();
+				CW_KeyerResetRuntime();
+				FmcCueStart();
+			}
+			if (s_fmc_wake || s_fmc_tone)
+				return;
+			FmcCueStop();  // keying straight after the wake press cuts the cue short
+			RADIO_FMC_Tone(true);
+			s_fmc_tone = true;
+			break;
+
+		case CW_ACTION_CARRIER_OFF:
+		case CW_ACTION_NONE:
+		default:
+			if (s_fmc_tone) {
+				RADIO_FMC_Tone(false);
+				s_fmc_tone = false;
+				gCW_SuspendCounter_1ms = millis();  // the hang counts from the last key-up
+				gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
+			}
+			break;
+	}
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // CW_EndTxNow  –  end CW transmission immediately and return to monitor
 // ---------------------------------------------------------------------------
 void CW_EndTxNow(void)
 {
-    // Clear CW state when ending transmission entirely
-    gCW_State = CW_INACTIVE;
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	if (RADIO_IsFmc(gTxVfo->Modulation) && gCW_State != CW_INACTIVE)
+		FmcSilence();
+	else
+		FmcReset();
+#endif
 
 	// Call the common end-of-transmission (sends tail, resets TX regs). Its
 	// RADIO_SetupRegisters also puts RX's DAC gain back over the sidetone's.
+	// gCW_State is cleared after it, so keyed FMC skips the roger beep.
 	APP_EndTransmission();
+
+    // Clear CW state when ending transmission entirely
+    gCW_State = CW_INACTIVE;
 
 	// Go straight to FOREGROUND
 	FUNCTION_Select(FUNCTION_FOREGROUND);
@@ -105,6 +285,18 @@ void CW_EndTxNow(void)
     RADIO_SelectVfos();                   // only variables
     if (gMonitor)
         APP_StartListening(FUNCTION_MONITOR);
+}
+
+void CW_SetBreakIn(bool on)
+{
+	gEeprom.CW_BREAKIN_ENABLE = on;
+	gRequestSaveSettings = true;
+	gUpdateStatus        = true;
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	// in CW break-in only picks the TX path; in FMC it starts or stops the keyer
+	if (RADIO_IsFmc(gTxVfo->Modulation))
+		CW_KeyerReconfigure(on);
+#endif
 }
 
 void CW_OverlayEnter(void)
@@ -136,13 +328,14 @@ void CW_OverlayExit(void)
 // ---------------------------------------------------------------------------
 void CW_AppUpdate(void)
 {
-	if (!(gTxVfo->Modulation == MODULATION_CW
+	if (!(CW_KeyerWanted()
 #ifdef ENABLE_CODE_PRACTICE
 		|| gCW_CpoActive
 #endif
 	))
 	{
-		// Not in CW mode – paranoid check to end CW TX
+		// Not in CW mode – paranoid check to end CW TX (and FMC's, when break-in
+		// goes off mid-transmission)
 		if (gCW_State != CW_INACTIVE)
 		{
 			CW_EndTxNow();
@@ -154,10 +347,46 @@ void CW_AppUpdate(void)
         return;  // not in CW mode, nothing else to do
 	}
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	const bool fmc = RADIO_IsFmc(gTxVfo->Modulation)
+	#ifdef ENABLE_CODE_PRACTICE
+		&& !gCW_CpoActive
+	#endif
+		;
+	if (fmc) {
+		// a voice transmission from the PTT (FMC's USB Port modes), or its RTTE
+		// tail, has the transmitter: the keyer waits
+		if (gCW_State == CW_INACTIVE && gCurrentFunction == FUNCTION_TRANSMIT)
+			return;
+
+		// playback has no wake press: it keys TX up silently and waits out a lead-in
+		if (gCW_PlaybackActive && !gCW_Recording) {
+			if (gCW_State == CW_INACTIVE) {
+				if (!FmcStartTx()) {
+					CW_StopPlayback();
+					return;
+				}
+				s_fmc_leadin = true;
+				s_fmc_leadin_ms = millis();
+			}
+			if (s_fmc_leadin) {
+				if (millis_since(s_fmc_leadin_ms) < FMC_LEADIN_MS)
+					return;
+				s_fmc_leadin = false;
+			}
+		}
+	}
+#endif
+
 	// ---- poll the keyer / playback engine for the next action ----
 	CW_Action_t action;
 	const bool fromPlayback = gCW_PlaybackActive;
 	const bool cue          = CW_PlaybackIsCue();  // before polling: a paddle can stop it mid-element
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	if (fmc && s_fmc_wake)
+		action = FmcWakePoll();
+	else
+#endif
 	if (fromPlayback)
 		action = CW_PlaybackHandleState();
 	else
@@ -251,6 +480,13 @@ void CW_AppUpdate(void)
 	}
 
 	// ---- RF transmit path ----
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	if (fmc) {
+		FmcCueTick();
+		FmcKeying(action);
+	}
+	else
+#endif
 	switch (action)
 	{
 		case CW_ACTION_CARRIER_ON:
@@ -340,6 +576,15 @@ void CW_AppUpdate(void)
 			LocalSidetoneRelease();
 		}
 	}
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	// ---- FMC hang → end TX. Never mid-playback: its gaps can outlast a short hang. ----
+	if (fmc && gCW_State == CW_TRANSMITTING && !s_fmc_wake && !s_fmc_tone && !gCW_PlaybackActive
+		&& millis_since(gCW_SuspendCounter_1ms) >= gEeprom.FMC_HANG_10MS * 10u) {
+		gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
+		FmcEndTx();
+	}
+#endif
 
 	// ---- suspend timeout → end TX ----
 	if (gCW_State == CW_SUSPENDED)

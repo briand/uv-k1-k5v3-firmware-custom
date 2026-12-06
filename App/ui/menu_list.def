@@ -166,6 +166,9 @@
     MENU_ITEM("CWrtyp",      MENU_CW_ROGER_TYPE )
     MENU_ITEM("CWbkin",      MENU_CW_BKIN       )
     MENU_ITEM("CWhang",      MENU_CW_HANG       )
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    MENU_ITEM("FMChng",      MENU_FMC_HANG      )
+#endif
     MENU_ITEM("CWdisp",      MENU_CW_DISPLAY    )
 #endif
 

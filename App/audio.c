@@ -68,6 +68,9 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep)
 #ifdef ENABLE_CW_MODULATOR
 	if(gCurrentVfo->Modulation == MODULATION_CW || gCurrentVfo->Modulation == MODULATION_USB)
 		return;
+	// keyed FMC: a beep would take over Tone1, which is modulating the transmitter
+	if (CW_FmcKeyed())
+		return;
 #endif
 
     if (gCurrentFunction == FUNCTION_RECEIVE)

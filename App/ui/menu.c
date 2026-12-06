@@ -579,7 +579,11 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 #ifdef ENABLE_CW_MODULATOR
 static const uint8_t CatCw[] = {
     MENU_CW_FREQ, MENU_CW_SIDETONE_LEVEL, MENU_CW_KEYER_MODE, MENU_CW_KEY_WPM,
-    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG, MENU_CW_DISPLAY, MENU_CW_MSG1,
+    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG,
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    MENU_FMC_HANG,
+#endif
+    MENU_CW_DISPLAY, MENU_CW_MSG1,
     MENU_CW_MSG2, MENU_CW_MSG3, MENU_CW_MSG4, MENU_CW_MSG_REPEAT, MENU_CW_ROGER_DITS,
     MENU_CW_ROGER_TYPE,
 };
@@ -1787,6 +1791,12 @@ void UI_DisplayMenu(void)
 		case MENU_CW_HANG:
 			sprintf(String, "Hang\n%d ms", gSubMenuSelection * 10);
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			sprintf(String, "FMC Hang\n%d ms", gSubMenuSelection * 10);
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			// how long the CW decode line stays up after keying stops
