@@ -213,6 +213,7 @@
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": true,
                 "ENABLE_FEAT_F4HWN_OVERLAY_INFO": true,
                 "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
+                "ENABLE_FEAT_F4HWN_FW_ASSETS": true,
                 "ENABLE_SWD": false,
                 "ENABLE_F_CAL_MENU": true,
                 "ENABLE_USB": true

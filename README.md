@@ -1,7 +1,20 @@
 # Brass - CW firmware for the UV-K1 and UV-K5 V3
 
 ## 📦 [**Download prebuilt firmware to flash → Releases**](https://github.com/briand/uv-k1-k5v3-firmware-custom/releases)
-Pre-built `.uf2`/`.bin` files and the matching CHIRP module are published with every release; you don't need to compile anything.
+Pre-built `.bin` files and the matching CHIRP module are published with every release; you don't need to compile anything.
+
+## ⚠️ Flash with UV Studio, and let it finish all three steps
+
+> [!CAUTION]
+> Releases after v2.0 keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
+>
+> 1. **Flash the firmware** (DFU mode)
+> 2. **Radio restart** (automatic)
+> 3. **Write the assets** (fonts, menus)
+>
+> If you unplug the radio or close the page before step 3 finishes, or flash with any other tool, the radio starts with a **blank screen**: no menu text, no digits. Nothing is damaged. Flash again with UV Studio and let it run through to the end.
+
+**`.uf2` files are no longer released.** A UF2 flasher can only write the firmware image, not the fonts and menus, so it would leave the radio with a blank screen. If you replaced the bootloader with MOTO to flash `.uf2` files, put the original bootloader back with ICHI, then flash with UV Studio from now on.
 
 ## 📖 [**Documentation site →**](https://briand.github.io/cw-firmware-docs/)
 Full menu reference, rework guides and release notes for each version live here.
@@ -29,12 +42,12 @@ Notes:
 
 Brass is built from its own `CW` preset, not Fusion, so a few things in the F4HWN README below don't apply as written:
 
-- **Flashing:** UV Studio's catalog lists only official F4HWN releases. Load the Brass `.bin` from our Releases page as a local file.
+- **Flashing:** UV Studio's catalog lists only official F4HWN releases. Load the Brass `.bin` from our Releases page as a local file, and let UV Studio finish writing the assets (see the flashing warning at the top of this page).
 - **CHIRP:** use the Brass CHIRP module from our Releases page, not the F4HWN driver.
 - **SetCfg** restarts the radio to switch configuration banks. Brass leaves hot switching off to save flash.
 - **Overlay apps** are enabled (`F+7` to launch). Brass uses the same app ABI as F4HWN v7.0.0, so install the app files from that F4HWN release. The CW keyer is suspended while an app runs.
 - **CW Keyer and CW USB overlay apps** apply their own crystal (`XTAL`) correction inside the app. On a radio whose frequency is already trimmed with F_CAL, the two corrections add up.
-- **Building:** `./compile-firmware.sh CW` outputs `build/CW/brass.cw.bin`.
+- **Building:** `./compile-firmware.sh CW` outputs `build/CW/brass.cw.bin`, the UV Studio package. `brass.cw.image.bin` is the firmware image alone and `brass.cw.assets.bin` the asset pack.
 
 This repository builds on the [F4HWN codebase](https://github.com/armel/uv-k1-k5v3-firmware-custom) by Armel F4HWN, adding a set of features specifically for CW operators.
 

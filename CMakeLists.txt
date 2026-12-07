@@ -225,12 +225,17 @@ add_custom_command(
 )
 
 # Generate .uf2 file (requires python available in build container)
-add_custom_command(
-    TARGET ${EXE_NAME}
-    POST_BUILD
-    COMMAND python ${CMAKE_SOURCE_DIR}/tools/UF2/uf2conv.py -c -b 0x08002800 -o ${EXE_NAME}.uf2 ${EXE_NAME}.bin
-    COMMENT "Generating .uf2 file"
-)
+# Brass: not with firmware assets. The .bin is then the image + asset pack
+# package, and a UF2 flasher would put the pack in internal flash and never
+# write the asset zone (blank fonts and menus). Those builds go through UV Studio.
+if(NOT ENABLE_FEAT_F4HWN_FW_ASSETS)
+    add_custom_command(
+        TARGET ${EXE_NAME}
+        POST_BUILD
+        COMMAND python ${CMAKE_SOURCE_DIR}/tools/UF2/uf2conv.py -c -b 0x08002800 -o ${EXE_NAME}.uf2 ${EXE_NAME}.bin
+        COMMENT "Generating .uf2 file"
+    )
+endif()
 
 # Pack
 # TODO: Incorparate venv?

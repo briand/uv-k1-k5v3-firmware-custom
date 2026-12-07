@@ -27,8 +27,9 @@ jobs:
     - name: Rename release artifacts
       run: |
         TAG=${{ github.ref_name }}
+        # The .bin is the UV Studio package (firmware image + asset pack).
+        # No .uf2: a UF2 flasher can't write the asset pack to external flash.
         cp build/CW/brass.cw.bin brass.k1-k5v3.${TAG}.bin
-        cp build/CW/brass.cw.uf2 brass.k1-k5v3.${TAG}.uf2
         # Ship the CHIRP module named for this firmware release, with its
         # version string stamped to match. The module is stored generically
         # in the repo (chirp/brass.k1-k5v3.chirp.py); the version lives only in
@@ -42,5 +43,4 @@ jobs:
         token: ${{ secrets.GITHUB_TOKEN }}
         files: |
           brass.k1-k5v3.${{ github.ref_name }}.bin
-          brass.k1-k5v3.${{ github.ref_name }}.uf2
           brass.k1-k5v3.chirp.${{ github.ref_name }}.py

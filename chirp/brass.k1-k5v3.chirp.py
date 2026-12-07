@@ -1113,6 +1113,7 @@ def _nr7y_unpack_v1_cw_settings(old):
 # the module assumes its features rather than reading build options (F4HWN v6.2
 # stopped writing them). Change these with the preset.
 _NR7Y_BUILD = {
+    "dtmf": False,          # ENABLE_DTMF: off in CW (no PTT ID, no DTMF settings)
     "fm_radio": True,
     "noaa": False,
     "voice": False,
@@ -1966,9 +1967,10 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
             rs = RadioSetting("frev", "FreqRev", val)
             mem.extra.append(rs)
 
-            val = RadioSettingValueList(PTTID_LIST)
-            rs = RadioSetting("pttid", "PTTID", val)
-            mem.extra.append(rs)
+            if _NR7Y_BUILD["dtmf"]:
+                val = RadioSettingValueList(PTTID_LIST)
+                rs = RadioSetting("pttid", "PTTID", val)
+                mem.extra.append(rs)
 
             val = RadioSettingValueBoolean(False)
             rs = RadioSetting("dtmfdecode", "DTMF decode", val)
@@ -2106,8 +2108,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                    '* DOWW CODE : Send DWCODE when back to RX\n' + \
                    '* UP+DOWN Code : Send UPCODE and DWCODE\n' + \
                    '* APOLLO QUINDAR : Send beep at start and end of TX')
-
-        mem.extra.append(rs)
+        if _NR7Y_BUILD["dtmf"]:
+            mem.extra.append(rs)
 
         # DTMF DECODE
         val = RadioSettingValueBoolean(_mem.dtmf_decode)
@@ -2635,7 +2637,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         top.append(basic)
         top.append(advanced)
         top.append(keya)
-        top.append(dtmf)
+        if _NR7Y_BUILD["dtmf"]:
+            top.append(dtmf)
 #        if _mem.BUILD_OPTIONS.ENABLE_DTMF_CALLING:
 #            top.append(dtmfc)
         top.append(scanl)
