@@ -81,8 +81,9 @@ void CW_ErrorBeep(void);
 // True while playback is sending CW_ErrorBeep's dit
 bool CW_PlaybackIsCue(void);
 
-// True when the paddle/bug keyer has no character or word in progress, i.e. the
-// operator has paused for at least a word gap, and no straight key is held
+// True when the paddle/bug keyer or the decoded straight key has no character or word
+// in progress, i.e. the operator has paused for at least a word gap, and no straight
+// key is held
 bool CW_KeyerIsIdle(void);
 
 // The playback element just keyed lost setup_ms to TX/sidetone setup before it was
