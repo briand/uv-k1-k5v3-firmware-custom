@@ -298,7 +298,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 #ifdef ENABLE_CW_MODULATOR
                 CW_OverlayEnter();
 #endif
-                APP_MenuOpen();            // overlay-apps selector
+                APP_MenuOpen(0xFFu);            // overlay-apps selector
 #ifdef ENABLE_CW_MODULATOR
                 CW_OverlayExit();
 #endif
