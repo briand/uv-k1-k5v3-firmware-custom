@@ -559,7 +559,8 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +0  'C','W','X'  signature
 //   +3  layout version
 //   +4  EEPROM schema (EEPROM_SCHEMA_*)
-//   +5  reserved (3)
+//   +5  one-time migrations still to run: a set bit is pending (erased = all)
+//   +6  reserved (2)
 //   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140)
 //   +21 reserved for new gEeprom values (43)
 #define CW_BLOCK_ADDR          0x00A200
@@ -568,6 +569,8 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 #define CW_BLOCK_VERSION       1
 #define CW_BLOCK_OFF_VERSION   3
 #define CW_BLOCK_OFF_SCHEMA    4
+#define CW_BLOCK_OFF_PENDING   5
+#define CW_PENDING_RXG_ON      0x01  // v7 merge: SetRxG starts ON (see SETTINGS_InitCwBlock)
 #define CW_BLOCK_SCHEMA_ADDR   (CW_BLOCK_ADDR + CW_BLOCK_OFF_SCHEMA)
 #define CW_SETTINGS_ADDR       (CW_BLOCK_ADDR + 0x08)
 

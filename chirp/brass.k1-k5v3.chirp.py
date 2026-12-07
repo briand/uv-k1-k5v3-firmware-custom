@@ -259,7 +259,7 @@ i8 dbm_corr[7];
 // --------------------
 
 #seekto 0x00A0C0;
-u8 alarm_mode;
+u8 set_rxg;           // SetRxG noise gate since F4HWN v7 (was the unused alarm_mode)
 u8 roger_beep;
 u8 rp_ste;
 u8 TX_VFO;
@@ -798,7 +798,6 @@ VOICE_LIST = ["OFF", "Chinese", "English"]
 
 # ACTIVE CHANNEL
 TX_VFO_LIST = ["A", "B"]
-ALARMMODE_LIST = ["SITE", "TONE"]
 ROGER_LIST = ["OFF", "Roger beep (ROGER)", "MDC data burst (MDC)"]
 RTE_LIST = ["OFF", "100ms", "200ms", "300ms", "400ms",
             "500ms", "600ms", "700ms", "800ms", "900ms", "1000ms"]
@@ -1119,6 +1118,7 @@ _NR7Y_BUILD = {
     "voice": False,
     "vox": True,
     "rescue_ops": False,
+    "scan_faster": False,
     "wide_rx": True,
 }
 
@@ -2284,9 +2284,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 #                else:
 #                    _mem.password = int(element.value)
 
-            # Alarm mode
-            elif elname == "alarm_mode":
-                _mem.alarm_mode = int(element.value)
+            # RX audio noise gate
+            elif elname == "set_rxg":
+                _mem.set_rxg = int(element.value)
 
             # Reminding of end of talk
             elif elname == "roger_beep":
@@ -3060,6 +3060,14 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                               '* CLEAN \n' + \
                               '* OPEN')
 
+        # Set_RxG f4hwn: anything but 0/1 reads as ON, as in the firmware
+        tmpsetrxg = list_def(_mem.set_rxg, SET_OFF_ON_LIST, 1)
+        val = RadioSettingValueList(SET_OFF_ON_LIST, SET_OFF_ON_LIST[tmpsetrxg])
+        SetRxGSetting = RadioSetting("set_rxg", "RX Noise Gate (SetRxG)", val)
+        SetRxGSetting.set_doc('SetRxG: RX audio noise gate\n' + \
+                              '* OFF \n' + \
+                              '* ON (always on while the FM compander is on)')
+
         # Set_KEY f4hwn
         tmpsetkey = list_def(_mem.set_key, SET_KEY_LIST, 0)
         val = RadioSettingValueList(SET_KEY_LIST, SET_KEY_LIST[tmpsetkey])
@@ -3274,10 +3282,6 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                                 '* NONE : No voice\n' + \
                                 '* CHINA : Chinese voice\n' + \
                                 '* ENGLISH : English voice')
-
-        tmpalarmmode = list_def(_mem.alarm_mode, ALARMMODE_LIST, 0)
-        val = RadioSettingValueList(ALARMMODE_LIST, None, tmpalarmmode)
-        alarm_setting = RadioSetting("alarm_mode", "Alarm Mode", val)
 
         # ----------------- Extra settings
 
@@ -3900,9 +3904,11 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         basic.append(SetNFMSetting)
         basic.append(SetRxAFMSetting)
         basic.append(SetRxAAMSetting)
+        basic.append(SetRxGSetting)
         if _NR7Y_BUILD["rescue_ops"]:
             basic.append(SetKEYSetting)
-        basic.append(SetScnSetting)
+        if _NR7Y_BUILD["scan_faster"]:
+            basic.append(SetScnSetting)
         if _NR7Y_BUILD["rescue_ops"]:
             basic.append(SetMenuLockSetting)
 
@@ -3954,7 +3960,6 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         basic.append(rp_ste_setting)
         if _NR7Y_BUILD["voice"]:
             basic.append(voice_setting)
-        # ALARM is gone from F4HWN v6.2, so alarm_setting is not offered
 
         append_label(basic, "=" * 6 + " Radio state " + "=" * 300, "=" * 300)
 
