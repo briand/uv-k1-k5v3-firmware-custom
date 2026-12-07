@@ -130,17 +130,34 @@ static void SETTINGS_InitCwBlock(void)
 
     const uint8_t version = hdr[CW_BLOCK_OFF_VERSION];
 
-    // Ours, or a newer layout: read what we understand, rewrite nothing
-    if (memcmp(hdr, CW_BLOCK_SIG, 3) == 0 && version != 0 && version != 0xFF)
-        return;
+    bool dirty = false;
 
-    ResetUnsignedKeyActions();
+    // No valid block yet: start one. Ours or a newer layout is kept as is.
+    if (memcmp(hdr, CW_BLOCK_SIG, 3) != 0 || version == 0 || version == 0xFF) {
+        ResetUnsignedKeyActions();
 
-    memset(hdr, 0xFF, sizeof(hdr));
-    memcpy(hdr, CW_BLOCK_SIG, 3);
-    hdr[CW_BLOCK_OFF_VERSION] = CW_BLOCK_VERSION;
-    hdr[CW_BLOCK_OFF_SCHEMA]  = EEPROM_SCHEMA_CURRENT;
-    PY25Q16_WriteBuffer(CW_BLOCK_ADDR, hdr, sizeof(hdr), false);
+        memset(hdr, 0xFF, sizeof(hdr));   // also leaves every migration pending
+        memcpy(hdr, CW_BLOCK_SIG, 3);
+        hdr[CW_BLOCK_OFF_VERSION] = CW_BLOCK_VERSION;
+        hdr[CW_BLOCK_OFF_SCHEMA]  = EEPROM_SCHEMA_CURRENT;
+        dirty = true;
+    }
+
+#ifdef ENABLE_FEAT_F4HWN_AUDIO
+    // 0x00A0C0 holds SetRxG since v7. Older firmware wrote 0 there but left
+    // the BK4829 RX noise gate on, so start ON once per bank. Brass keeps its
+    // own version string at 0x00A160 (tags and hashes), which upstream's
+    // "older than v7" test can't order, so the CW block tracks this instead.
+    if (hdr[CW_BLOCK_OFF_PENDING] & CW_PENDING_RXG_ON) {
+        const uint8_t rxg = 1;
+        PY25Q16_WriteBuffer(0x00A0C0, &rxg, 1, false);
+        hdr[CW_BLOCK_OFF_PENDING] &= (uint8_t)~CW_PENDING_RXG_ON;
+        dirty = true;
+    }
+#endif
+
+    if (dirty)
+        PY25Q16_WriteBuffer(CW_BLOCK_ADDR, hdr, sizeof(hdr), false);
 }
 #endif
 
@@ -253,6 +270,7 @@ void SETTINGS_InitEEPROM(void)
                 PY25Q16_WriteBuffer(0x00A0B9, buf, 7, false);
             }
 
+#ifndef ENABLE_CW_MODULATOR   // Brass: SETTINGS_InitCwBlock()
             // 6. 0x00A0C0 now holds SetRxG. Before v7 it held the unused
             // alarm_mode byte (0 or 1), and another firmware may have left
             // anything there: unless coming from v7 or later, start with the
@@ -270,6 +288,7 @@ void SETTINGS_InitEEPROM(void)
                     PY25Q16_WriteBuffer(0x00A0C0, &rxg, 1, false);
                 }
             }
+#endif
         }
     }
 
