@@ -207,8 +207,11 @@ build_preset() {
 
   # With firmware assets, the .bin is the release package (image + asset
   # pack): the internal flash only holds the image.
-  if [[ -f "build/${preset}/f4hwn.${preset_slug}.image.bin" ]]; then
-    flash_size="$(wc -c < "build/${preset}/f4hwn.${preset_slug}.image.bin")"
+  # The image and pack sit next to the .bin under the same target name
+  # (brass.cw for CW, f4hwn.<preset> for the others).
+  local bin_base="${bin_file%.bin}"
+  if [[ -f "${bin_base}.image.bin" ]]; then
+    flash_size="$(wc -c < "${bin_base}.image.bin")"
   else
     flash_size="$(wc -c < "$bin_file")"
   fi
@@ -235,8 +238,8 @@ build_preset() {
   RESULT_FLASH_SIZES+=("$flash_size")
   RESULT_RAM_SIZES+=("$ram_size")
   # Asset pack (32-byte header + payload), empty when the preset has none.
-  if [[ -f "build/${preset}/f4hwn.${preset_slug}.assets.bin" ]]; then
-    RESULT_ASSET_SIZES+=("$(wc -c < "build/${preset}/f4hwn.${preset_slug}.assets.bin" | tr -d ' ')")
+  if [[ -f "${bin_base}.assets.bin" ]]; then
+    RESULT_ASSET_SIZES+=("$(wc -c < "${bin_base}.assets.bin" | tr -d ' ')")
   else
     RESULT_ASSET_SIZES+=("")
   fi

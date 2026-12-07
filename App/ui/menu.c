@@ -1768,7 +1768,9 @@ void UI_DisplayMenu(void)
 			break;
 
 		case MENU_CW_BKIN:
-			sprintf(String, "Break-In\n%s", gSubMenu_OFF_ON[gSubMenuSelection]);
+			// gSubMenu_OFF_ON is an asset table: read it, never dereference it
+			strcpy(String, "Break-In\n");
+			FW_ASSETS_STRCPY(String + 9, gSubMenu_OFF_ON, gSubMenuSelection);
 			break;
 
 		case MENU_CW_HANG:
