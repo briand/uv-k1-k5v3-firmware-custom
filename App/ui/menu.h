@@ -297,7 +297,7 @@ extern const char            gSubMenu_SET_NAV[2][17];
 #endif
 
 #define SIDEFUNCTION_COUNT ACTION_OPT_LEN
-extern const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][15];  // longest: "REPEAT\nCW MSG1"
+extern const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14];
 extern const char		gSubmenu_SIDETONE[9][6];
 extern const char*        gSubMenu_CW_KEY_BUTTON[3];
 extern const char*        gSubMenu_CW_KEY_PORT[3];

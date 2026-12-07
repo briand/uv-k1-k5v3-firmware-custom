@@ -397,10 +397,10 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         X(ACTION_OPT_PLAY_CWMSG2,      "PLAY\nCW MSG2") \
         X(ACTION_OPT_PLAY_CWMSG3,      "PLAY\nCW MSG3") \
         X(ACTION_OPT_PLAY_CWMSG4,      "PLAY\nCW MSG4") \
-        X(ACTION_OPT_REPEAT_CWMSG1,    "REPEAT\nCW MSG1") \
-        X(ACTION_OPT_REPEAT_CWMSG2,    "REPEAT\nCW MSG2") \
-        X(ACTION_OPT_REPEAT_CWMSG3,    "REPEAT\nCW MSG3") \
-        X(ACTION_OPT_REPEAT_CWMSG4,    "REPEAT\nCW MSG4") \
+        X(ACTION_OPT_REPEAT_CWMSG1,    "RPT\nCW MSG1") \
+        X(ACTION_OPT_REPEAT_CWMSG2,    "RPT\nCW MSG2") \
+        X(ACTION_OPT_REPEAT_CWMSG3,    "RPT\nCW MSG3") \
+        X(ACTION_OPT_REPEAT_CWMSG4,    "RPT\nCW MSG4") \
         X(ACTION_OPT_CW_PROPER_ROGER,  "PROPER\nROGER")
     #define SIDEFUNCTION_CW_MASK \
         ((1ull << ACTION_OPT_CW_END) - (1ull << ACTION_OPT_CW_FIRST))
@@ -439,10 +439,16 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     SIDEFUNCTION_CW_NAMES(X)
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
-const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][15] FW_ASSET =
+const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =
 {
     SIDEFUNCTION_NAMES(SIDEFUNCTION_NAME_ENTRY)
 };
+
+// C drops the terminator of a name that exactly fills its slot, so check them
+#define SIDEFUNCTION_NAME_FITS(action, name) \
+    _Static_assert(sizeof(name) <= sizeof(gSubMenu_SIDEFUNCTIONS[0]), "side-function name too long: " name);
+SIDEFUNCTION_NAMES(SIDEFUNCTION_NAME_FITS)
+#undef SIDEFUNCTION_NAME_FITS
 #undef SIDEFUNCTION_NAME_ENTRY
 
 // Every defined action has exactly one name and nothing else does: the IDs
