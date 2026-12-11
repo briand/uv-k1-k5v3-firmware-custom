@@ -649,7 +649,11 @@ static const uint8_t CatService[] = {
 #ifdef ENABLE_F_CAL_MENU
     MENU_F_CALI,
 #endif
-    MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET,
+    MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV,
+#ifdef ENABLE_CW_MODULATOR
+    MENU_CW_GND,
+#endif
+    MENU_RESET,
 };
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
@@ -1771,6 +1775,13 @@ void UI_DisplayMenu(void)
 			// gSubMenu_OFF_ON is an asset table: read it, never dereference it
 			strcpy(String, "Break-In\n");
 			FW_ASSETS_STRCPY(String + 9, gSubMenu_OFF_ON, gSubMenuSelection);
+			break;
+
+		case MENU_CW_GND:
+			// ON: USB port ground is tied to radio ground, so the USB paddle
+			// pins are read as plain pulled-up inputs with no precharge
+			strcpy(String, "USB Gnd\n");
+			FW_ASSETS_STRCPY(String + 8, gSubMenu_OFF_ON, gSubMenuSelection);
 			break;
 
 		case MENU_CW_HANG:

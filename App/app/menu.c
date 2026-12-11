@@ -525,6 +525,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			break;
 
 		case MENU_CW_BKIN:
+		case MENU_CW_GND:
 			*pMin = 0;  // off
 			*pMax = 1;  // on
 			break;
@@ -1099,6 +1100,10 @@ void MENU_AcceptSetting(void)
 			gEeprom.CW_BREAKIN_ENABLE = gSubMenuSelection;  // 0=off, 1=on
 			break;
 
+		case MENU_CW_GND:
+			gEeprom.CW_USB_GROUNDED = gSubMenuSelection;  // 0=off, 1=on
+			break;
+
 		case MENU_CW_HANG:
 			gEeprom.CW_HANG_10MS = gSubMenuSelection;
 			break;
@@ -1113,17 +1118,16 @@ void MENU_AcceptSetting(void)
 				uint8_t new_mode = CW_KEY_INPUT_menu_to_bitmap[gSubMenuSelection];
 				// Validate key inputs before accepting
 				if (!CW_CheckKeyerInputs(new_mode)) {
-					// Validation failed - keys stuck
+					// Keys stuck on the new input: drop the change, keep the current one
 					gCwKeyInputCheckFailed = true;
-					gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY; // Revert to safe default
-					gEeprom.CW_KEY_INPUT_MENU = 0;
+					gSubMenuSelection = gEeprom.CW_KEY_INPUT_MENU;
 					gRequestDisplayScreen = DISPLAY_MENU;
-				} else 
-				{
-					gCwKeyInputCheckFailed = false;
-					gEeprom.CW_KEY_INPUT = new_mode;
-					gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+					break;
 				}
+				gCwKeyInputCheckFailed = false;
+				gEeprom.CW_KEY_INPUT = new_mode;
+				gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+				gCW_KeyInputMenuSaved = gSubMenuSelection;
 			}
 			gFlagReconfigureVfos = true;  // Reconfigure VFOs to apply new key input settings
 			break;
@@ -1588,6 +1592,10 @@ void MENU_ShowCurrentSetting(void)
 			break;
 		case MENU_CW_BKIN:
 			gSubMenuSelection = gEeprom.CW_BREAKIN_ENABLE;
+			break;
+
+		case MENU_CW_GND:
+			gSubMenuSelection = gEeprom.CW_USB_GROUNDED;
 			break;
 
 		case MENU_CW_HANG:

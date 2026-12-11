@@ -378,11 +378,16 @@ static void usb_dbg_flush_if_idle(void)
 #endif
 
 // Raw read of the USB paddle pins, independent of key-input mode flags.
-// Pins are already configured as pulled-up inputs by CW_ConfigureUsbPaddlePins()
-// and left alone - no per-read setup needed. Each pin is read tri-state
-// (open/closed/indeterminate) via glitch_gpio_read() and held at its last
-// confident state through an indeterminate (RF-noisy) window, so a burst of
-// RF on the line can't latch a false key-down.
+// CW_ConfigureUsbPaddlePins() leaves both pins as pulled-up inputs. Each pin is
+// read tri-state (open/closed/indeterminate) via glitch_gpio_read() and held
+// at its last confident state through an indeterminate (RF-noisy) window, so a
+// burst of RF on the line can't latch a false key-down.
+//
+// On the UV-K1 the USB connector's ground floats behind the charging circuit,
+// so before each read both pins are briefly driven low and then released to
+// their pull-ups, discharging whatever the floating side has picked up. When
+// the USB ground is tied to radio ground (UV-K5 v3, or a K1 with a jumper
+// wire), the CWgnd hidden menu turns that off and the pins are only sampled.
 void CW_ReadUSBPaddleRaw(bool *tip_out, bool *ring_out)
 {
     static bool s_last_tip  = false;
@@ -390,20 +395,20 @@ void CW_ReadUSBPaddleRaw(bool *tip_out, bool *ring_out)
 
     uint32_t tip_active = 0, tip_mask = 0, ring_active = 0, ring_mask = 0;
 
+    if (!gEeprom.CW_USB_GROUNDED) {
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_DOWN);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);
+        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_DOWN);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_OUTPUT);
+        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_11);
+        SYSTICK_DelayUs(20);
 
-
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_DOWN);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);    
-    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12); 
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_DOWN);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_OUTPUT);    
-    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_11); 
-    SYSTICK_DelayUs(20);
-
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_INPUT);
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_UP);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_INPUT);
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_UP);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_INPUT);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_UP);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_INPUT);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_UP);
+    }
     //SYSTICK_DelayUs(5);
     glitch_state_t ring = glitch_gpio_read(GPIOA, LL_GPIO_PIN_11, &ring_active, &ring_mask);
     if (ring != GLITCH_INDETERMINATE)

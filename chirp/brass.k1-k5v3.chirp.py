@@ -1080,8 +1080,9 @@ _NR7Y_CW_FIELDS = {
     "farnsworth_auto": (10, 0, 1, 0),
     "roger_type":      (11, 0, len(_NR7Y_CW_ROGER_TYPES) - 1, 0),
     "display":         (12, 0, len(_NR7Y_CW_DISPLAY_OPTS) - 1, 0),
+    "usb_grounded":    (13, 0, 1, 0),   # CWgnd, hidden menu only
 }
-_NR7Y_CW_SETTINGS_SIZE = 13
+_NR7Y_CW_SETTINGS_SIZE = 14
 
 
 def _nr7y_unpack_v1_cw_settings(old):

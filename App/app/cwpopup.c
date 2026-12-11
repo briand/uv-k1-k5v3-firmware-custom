@@ -48,25 +48,25 @@ static void ApplyKeyerMode(void)
 
 static void ApplyKeyInput(void)
 {
-	if (s_pending == gEeprom.CW_KEY_INPUT_MENU)
+	// against the saved choice, so picking the running input after a boot-time
+	// handkey fallback still saves it
+	if (s_pending == gEeprom.CW_KEY_INPUT_MENU && s_pending == gCW_KeyInputMenuSaved)
 		return;
 
 	const uint8_t mode = CW_KEY_INPUT_menu_to_bitmap[s_pending];
 
-	gFlagReconfigureVfos = true;
-	gRequestSaveSettings = true;
-
-	if (CW_CheckKeyerInputs(mode)) {
-		gEeprom.CW_KEY_INPUT      = mode;
-		gEeprom.CW_KEY_INPUT_MENU = s_pending;
+	if (!CW_CheckKeyerInputs(mode)) {
+		// same as the menu: drop the change, keep the current input; the popup
+		// names the input that failed
+		CW_Popup_Show(CW_POPUP_KEY_STUCK);
 		return;
 	}
 
-	// same fallback as the menu: a stuck key leaves the radio on the PTT handkey
-	gEeprom.CW_KEY_INPUT      = CW_KEY_INPUT_HANDKEY;
-	gEeprom.CW_KEY_INPUT_MENU = 0;
-	s_pending = 0;
-	CW_Popup_Show(CW_POPUP_KEY_STUCK);
+	gEeprom.CW_KEY_INPUT      = mode;
+	gEeprom.CW_KEY_INPUT_MENU = s_pending;
+	gCW_KeyInputMenuSaved     = s_pending;
+	gFlagReconfigureVfos = true;
+	gRequestSaveSettings = true;
 }
 
 // A new speed is already live, so it's kept (and saved) however the popup closes. A

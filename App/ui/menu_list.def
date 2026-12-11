@@ -187,6 +187,9 @@
     MENU_ITEM("BatCal",      MENU_BATCAL        ) // battery voltage calibration
     MENU_ITEM("BatTyp",      MENU_BATTYP        ) // battery type 1600/2200mAh
     MENU_ITEM("SetNav",      MENU_SET_NAV       ) // set navigation (LEFT / RIGHT or UP / DOWN)
+#ifdef ENABLE_CW_MODULATOR
+    MENU_ITEM("CWgnd",       MENU_CW_GND        ) // USB port ground tied to radio ground (K5 v3 / mod)
+#endif
     MENU_ITEM("Reset",       MENU_RESET         ) // might be better to move this to the hidden menu items ?
 
     MENU_ITEM("",                              0xff               ) // end of list - DO NOT delete or move this this

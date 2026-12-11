@@ -259,15 +259,13 @@ void Main(void)
     if(gF_LOCK)  // handkey mode at startup if in hidden menu tech mode
     {
     	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
+		gEeprom.CW_KEY_INPUT_MENU = 0;  // this boot only, never saved (gCW_KeyInputMenuSaved)
 		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
     }
 	// Check CW keyer inputs at startup - if stuck, fall back to handkey mode
 	else if (!CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT)) {
 		gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
+		gEeprom.CW_KEY_INPUT_MENU = 0;  // this boot only, never saved (gCW_KeyInputMenuSaved)
 		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
 
 		// Stuck keys detected - warn user and disable input mode
