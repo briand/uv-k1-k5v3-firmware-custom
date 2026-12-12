@@ -74,6 +74,9 @@
     MENU_ITEM("BLMax",       MENU_ABR_MAX       )
     MENU_ITEM("BLTxRx",      MENU_ABR_ON_TX_RX  )
     MENU_ITEM("Beep",        MENU_BEEP          )
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    MENU_ITEM("CWenun",      MENU_CW_ENUNCIATE  ) // read menus and changes out in CW
+#endif
 #ifdef ENABLE_VOICE
     MENU_ITEM("Voice",       MENU_VOICE         )
 #endif

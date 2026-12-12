@@ -58,6 +58,7 @@ This repository builds on the [F4HWN codebase](https://github.com/armel/uv-k1-k5
 - External paddle support with no rework through a custom USB cable
 - Macro message recording by keying and playback
 - Code Practice mode with optional flashlight LED sending
+- CW enunciation for operating without the screen: with `CWenun` on, the menu is read out in CW on the sidetone as you move through categories, items and values, along with mode changes, entering Code Practice, and the CW speed popup. The `CW READ ITEM` key action reads the menu position, or on the main screen the channel name, channel number or frequency, whatever `CWenun` is set to. Power on holding side key 2 alone to turn `CWenun` on and set side key 2 to `CW READ ITEM` (short) and `CW SPEED` (long); the radio sends `R` once it is up.
 
 > [!WARNING]
 > This firmware mod, perhaps more than some, changes the radio hardware behavior in significant ways. While every attempt is made to do this in a way that allows the hardware to operate properly and within spec for Amateur Radio service, no guarantee or warranty is given to any effect of proper performance nor against damage to the radio hardware itself. Use at your own risk.

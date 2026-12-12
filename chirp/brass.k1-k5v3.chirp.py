@@ -928,6 +928,7 @@ _NR7Y_ACTIONS_CW = {
     43: "REPEAT CW MSG 3",
     44: "REPEAT CW MSG 4",
     45: "PROPER ROGER",
+    46: "CW READ ITEM",
 }
 
 # The action number v1.4 and older stored -> its fixed ID, applied with the
@@ -1080,8 +1081,9 @@ _NR7Y_CW_FIELDS = {
     "farnsworth_auto": (10, 0, 1, 0),
     "roger_type":      (11, 0, len(_NR7Y_CW_ROGER_TYPES) - 1, 0),
     "display":         (12, 0, len(_NR7Y_CW_DISPLAY_OPTS) - 1, 0),
+    "enunciate":       (13, 0, 1, 0),
 }
-_NR7Y_CW_SETTINGS_SIZE = 13
+_NR7Y_CW_SETTINGS_SIZE = 14
 
 
 def _nr7y_unpack_v1_cw_settings(old):
@@ -4540,6 +4542,24 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         except Exception as e:
             LOG.error("CW Farnsworth auto: %s", e)
 
+        # CW enunciation
+        try:
+            en_opts = ["OFF", "ON"]
+            rs_en = RadioSetting("cw_enunciate", "CW Enunciation (CWenun)",
+                                 RadioSettingValueList(en_opts,
+                                                       en_opts[self._cw_get("enunciate")]))
+            rs_en.set_doc("Read the menu out in CW on the sidetone as it is moved "
+                          "through: each category, item and value. Also sends the "
+                          "mode after a MODE change, CPO on entering code practice, "
+                          "and a 5 at each step of the CW SPEED popup, which then "
+                          "stays open until closed. The CW READ ITEM key action "
+                          "works whatever this is set to. Powering on with side "
+                          "key 2 held turns this on and sets side key 2 to CW READ "
+                          "ITEM (short) and CW SPEED (long).")
+            cw.append(rs_en)
+        except Exception as e:
+            LOG.error("CW enunciation: %s", e)
+
         # CW Macros (4 messages)
         macros = RadioSettingGroup("cw_macros", "CW Macros")
         for i in range(1, 5):
@@ -4654,6 +4674,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                              0 if idx == 0 else _NR7Y_CW_FARNSWORTH_WPM_MIN + idx - 1)
             elif name == "cw_farnsworth_auto":
                 self._cw_set("farnsworth_auto", ["OFF", "ON"].index(str(element.value)))
+            elif name == "cw_enunciate":
+                self._cw_set("enunciate", ["OFF", "ON"].index(str(element.value)))
             elif name.startswith("cw_msg"):
                 # "cw_msg1" → idx 1 … "cw_msg4" → idx 4
                 self._set_cw_msg(int(name[6:]), str(element.value))

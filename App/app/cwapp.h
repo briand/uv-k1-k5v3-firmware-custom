@@ -33,6 +33,7 @@ void CW_EndTxNow(void);
 // True while the local-only sidetone (no RF) holds the audio path, from the first
 // element until the hang time passes with the key up.
 bool CW_LocalSidetoneHeld(void);
+bool CW_LocalSidetoneKeyed(void);  // local-only sidetone tone on (code practice included)
 
 // Called from the 10ms timeslice to perform CW-related periodic updates
 // (macro recording state, playback indicator deadline, TX display holdoff).

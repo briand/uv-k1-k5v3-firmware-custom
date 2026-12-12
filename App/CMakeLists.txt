@@ -215,6 +215,14 @@ enable_feature(ENABLE_FEAT_NR7Y_CPO
     app/cpocall.c
     ui/cpo.c
 )
+# CW enunciation: menus and the display read out as sidetone CW (requires CW)
+if(ENABLE_FEAT_NR7Y_CW_ENUNCIATE AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_CW_ENUNCIATE requires ENABLE_FEAT_NR7Y_CW.")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    app/cwenunciate.c
+)
+
 # Millis support
 enable_feature(ENABLE_MILLIS
     driver/millis.c

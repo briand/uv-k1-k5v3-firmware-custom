@@ -401,7 +401,8 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         X(ACTION_OPT_REPEAT_CWMSG2,    "RPT\nCW MSG2") \
         X(ACTION_OPT_REPEAT_CWMSG3,    "RPT\nCW MSG3") \
         X(ACTION_OPT_REPEAT_CWMSG4,    "RPT\nCW MSG4") \
-        X(ACTION_OPT_CW_PROPER_ROGER,  "PROPER\nROGER")
+        X(ACTION_OPT_CW_PROPER_ROGER,  "PROPER\nROGER") \
+        X(ACTION_OPT_CW_READ,          "CW READ\nITEM")
     #define SIDEFUNCTION_CW_MASK \
         ((1ull << ACTION_OPT_CW_END) - (1ull << ACTION_OPT_CW_FIRST))
 #else
@@ -633,6 +634,9 @@ static const uint8_t CatDisplay[] = {
 static const uint8_t CatTimers[]  = { MENU_TOT, MENU_SET_TOT, MENU_SET_EOT, MENU_SET_TMR };
 static const uint8_t CatAudio[]   = {
     MENU_MIC, MENU_MIC_BAR, MENU_BEEP,
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    MENU_CW_ENUNCIATE,
+#endif
 #ifdef ENABLE_FEAT_F4HWN_VOL
     MENU_SET_VOL,
 #endif
@@ -954,6 +958,77 @@ static const char *UI_MENU_Name(uint8_t index, char *buffer)
     FW_ASSETS_STRCPY(buffer, MenuListName, index);
     return buffer;
 }
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+// The value UI_DisplayMenu last drew, for CW enunciation
+static char s_read_value[40];
+
+static void UI_MENU_CaptureReadValue(int m, const char *pValue)
+{
+    switch (m)
+    {
+        case MENU_MEM_NAME:
+            if (edit_index >= 0)
+            {   // the name being edited
+                strncpy(s_read_value, edit, sizeof(s_read_value) - 1);
+                return;
+            }
+            // fall through
+        case MENU_MEM_CH:
+        case MENU_1_CALL:
+        case MENU_DEL_CH:
+        case MENU_S_PRI_CH_1:
+        case MENU_S_PRI_CH_2:
+        {   // a channel picker: its number, and its name if it has one
+            char name[16];
+
+            if (gSubMenuSelection >= MR_CHANNELS_MAX)
+            {
+                strcpy(s_read_value, "None");
+                return;
+            }
+
+            SETTINGS_FetchChannelName(name, gSubMenuSelection);
+            sprintf(s_read_value, "CH %u %s", (unsigned)gSubMenuSelection + 1u, name);
+            return;
+        }
+
+        default:
+            strncpy(s_read_value, pValue, sizeof(s_read_value) - 1);
+            return;
+    }
+}
+
+void UI_MENU_GetReadText(char *pText, uint8_t size)
+{
+    char name[MENU_NAME_SIZE];
+
+    pText[0] = '\0';
+
+#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+    if (gMenuLevel == MENU_LEVEL_CAT)
+    {
+        if (gMenuCursor < gMenuListCount)
+            FW_ASSETS_ReadStr(pText, CategoryNames[gCatOrder[gMenuCursor]],
+                              size < sizeof(CategoryNames[0]) ? size : sizeof(CategoryNames[0]));
+        return;
+    }
+#endif
+
+    if (gMenuCursor >= gMenuListCount)
+        return;
+
+    if (!gIsInSubMenu)
+    {
+        strncpy(pText, UI_MENU_Name(gMenuIndices[gMenuCursor], name), size - 1);
+        pText[size - 1] = '\0';
+        return;
+    }
+
+    strncpy(pText, s_read_value, size - 1);
+    pText[size - 1] = '\0';
+}
+#endif
 
 void UI_DisplayMenu(void)
 {
@@ -1285,6 +1360,9 @@ void UI_DisplayMenu(void)
 
         case MENU_BCL:
         case MENU_BEEP:
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        case MENU_CW_ENUNCIATE:
+#endif
         case MENU_STE:
 #ifdef ENABLE_DTMF
         case MENU_D_ST:
@@ -1992,6 +2070,12 @@ void UI_DisplayMenu(void)
             break;
     }
 #undef MENU_SET_CHOICES
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    // before the multi-line split below cuts it up; items that draw themselves
+    // leave the last text they printed in String
+    UI_MENU_CaptureReadValue(m, String);
+#endif
 
     //#if !defined(ENABLE_SPECTRUM) || !defined(ENABLE_FMRADIO)
     if(gaugeLine != 0)

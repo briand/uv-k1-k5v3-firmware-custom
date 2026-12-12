@@ -136,7 +136,7 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_KEY_WPM_DEFAULT        18
 
 // Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS)
-#define CW_SETTINGS_SIZE          13
+#define CW_SETTINGS_SIZE          14
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
@@ -257,7 +257,8 @@ enum ACTION_OPT_t {
     ACTION_OPT_REPEAT_CWMSG3     = 43,
     ACTION_OPT_REPEAT_CWMSG4     = 44,
     ACTION_OPT_CW_PROPER_ROGER   = 45,
-    ACTION_OPT_CW_END            = 46,   // one past the last CW action
+    ACTION_OPT_CW_READ           = 46,   // CW READ ITEM: CW enunciation of the menu or display
+    ACTION_OPT_CW_END            = 47,   // one past the last CW action
 
 #ifdef ENABLE_CW_MODULATOR
     ACTION_OPT_LEN            = ACTION_OPT_CW_END
@@ -470,6 +471,7 @@ typedef struct {
 			uint8_t CW_FARNSWORTH_AUTO;       // copy practice narrows and widens the spacing on its own
 			uint8_t CW_ROGER_TYPE;            // proper roger type, CW_ROGER_TYPE_*
 			uint8_t CW_DISPLAY_DURATION;      // CW decode line timeout, CW_DISPLAY_*
+			uint8_t CW_ENUNCIATE;             // CWenun: read menus and changes out in CW
 		};
 		uint8_t CW_SETTINGS[CW_SETTINGS_SIZE];
 	};
@@ -562,7 +564,7 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +5  one-time migrations still to run: a set bit is pending (erased = all)
 //   +6  reserved (2)
 //   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140)
-//   +21 reserved for new gEeprom values (43)
+//   +22 reserved for new gEeprom values (42)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8

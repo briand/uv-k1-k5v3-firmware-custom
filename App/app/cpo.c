@@ -34,6 +34,9 @@
 #include "app/cwkeyer.h"
 #include "app/cwmacro.h"
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 
 #ifdef ENABLE_CODE_PRACTICE
 
@@ -105,6 +108,9 @@ void CPO_Enter(void)
 	AUDIO_AudioPathOn();
 	gEnableSpeaker = true;
     CW_ClearTxDisplay();
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	CW_Enunciate("CPO");
+#endif
 }
 
 void CPO_Exit(void)

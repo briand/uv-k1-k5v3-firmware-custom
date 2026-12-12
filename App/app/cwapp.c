@@ -80,6 +80,11 @@ bool CW_LocalSidetoneHeld(void)
 	return s_local_sidetone_held;
 }
 
+bool CW_LocalSidetoneKeyed(void)
+{
+	return s_local_keyed;
+}
+
 // ---------------------------------------------------------------------------
 // CW_EndTxNow  –  end CW transmission immediately and return to monitor
 // ---------------------------------------------------------------------------

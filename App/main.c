@@ -47,6 +47,9 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "app/cwapp.h"
 	#include "app/cwkeyer.h"
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	#include "app/cwenunciate.h"
+#endif
 #endif
 
 #include "driver/backlight.h"
@@ -217,6 +220,22 @@ void Main(void)
     }
 #endif
 
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    if (BootMode == BOOT_MODE_BLIND)
+    {   // a usable radio for a blind operator, whatever was configured before: CW
+        // enunciation on, side 2 short reads the display, side 2 long opens the CW
+        // speed popup (which sends a '5' at each speed)
+        gEeprom.CW_ENUNCIATE             = 1;
+        gEeprom.KEY_2_SHORT_PRESS_ACTION = ACTION_OPT_CW_READ;
+        gEeprom.KEY_2_LONG_PRESS_ACTION  = ACTION_OPT_CW_SPEED;
+        // enunciation plays at the sidetone volume, so a sidetone left off would silence it
+        if (gEeprom.CW_SIDETONE_LEVEL == 0)
+            gEeprom.CW_SIDETONE_LEVEL = CW_SIDETONE_LEVEL_DEFAULT;
+        // save now: a save request is only serviced from the main loop
+        SETTINGS_SaveSettings();
+    }
+#endif
+
     if (BootMode == BOOT_MODE_F_LOCK)
     {
 
@@ -343,6 +362,11 @@ void Main(void)
 
         BOOT_ProcessMode(BootMode);
 
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        if (BootMode == BOOT_MODE_BLIND)
+            CW_Enunciate("RRR");  // confirm the mode took: plays once the radio is up
+#endif
+
         if (gEeprom.AUTO_KEYPAD_LOCK && !gEeprom.KEY_LOCK)
             gKeyLockCountdown = gEeprom.AUTO_KEYPAD_LOCK * 30; // 15 seconds step
 
@@ -443,6 +467,9 @@ void Main(void)
         if (millis_since(s_last_millis) > 0) {
             s_last_millis = current_millis;
             CW_AppUpdate(); 
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+            CW_EnunciateUpdate();
+#endif
         }
 #endif
 

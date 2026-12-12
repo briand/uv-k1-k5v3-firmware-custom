@@ -59,6 +59,19 @@ BOOT_Mode_t BOOT_GetMode(void)
     }
     #endif
 
+    #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    /* Side 2 alone (aircopy is side 2 with PTT): set the radio up for a blind
+     * operator, see main.c */
+    if (!PttPressed[0] && !PttPressed[1] &&
+        Keys[0] == KEY_SIDE2 && Keys[1] == KEY_SIDE2)
+    {
+        gKeyReading0 = Keys[0];
+        gKeyReading1 = Keys[0];
+        gDebounceCounter = 2;
+        return BOOT_MODE_BLIND;
+    }
+    #endif
+
     /* All historical special modes still require PTT for both samples. */
     if (!PttPressed[0] || !PttPressed[1])
         return BOOT_MODE_NORMAL;
