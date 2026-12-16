@@ -28,6 +28,7 @@ extern uint8_t VCP_RxBuf[VCP_RX_BUF_SIZE];
 extern volatile uint32_t VCP_RxBufPointer;
 
 void VCP_Init();
+void VCP_Reattach(void);
 
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
 bool VCP_K5ViewerPing(void);

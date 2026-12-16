@@ -201,6 +201,13 @@ void cdc_acm_init(cdc_acm_rx_buf_t rx_buf)
 
 volatile uint8_t dtr_enable = 0;
 
+/* The host is gone (VCP_Reattach): no port is open and no send is in flight. */
+void cdc_acm_reset_session(void)
+{
+    dtr_enable = 0;
+    ep_tx_busy_flag = false;
+}
+
 void usbd_cdc_acm_set_dtr(uint8_t intf, bool dtr)
 {
     if (dtr) {

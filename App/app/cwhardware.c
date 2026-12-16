@@ -627,13 +627,19 @@ void CW_ConfigurePortGround(bool enable)
 }
 
 // Configure USB port paddle pins (PA11 = DM, PA12 = DP).
-// When enabling: both become GPIO inputs with pull-ups (active-low paddle convention).
-// When disabling: restore to alternate-function mode for USB (AF10 on PY32F071).
-// Note: The USB CDC stack continues running in the background; only the pin mux changes.
+// When enabling: stop the USB peripheral and make both pins GPIO inputs with
+// pull-ups (active-low paddle convention).
+// When disabling: only if they were taken, give them back to USB and rejoin the
+// bus (VCP_Reattach), so a host can enumerate the radio again. Called on every
+// keyer deinit, so a release without a take must leave a live USB session alone.
+static bool s_usb_pins_taken;
+
 void CW_ConfigureUsbPaddlePins(bool enable)
 {
     LL_IOP_GRP1_EnableClock(LL_IOP_GRP1_PERIPH_GPIOA);
     if (enable) {
+        s_usb_pins_taken = true;
+
         // Assert USB reset then gate the APB1 clock so the PHY stops driving PA11/PA12.
         SET_BIT(USBD->CR, USBD_CR_Reset);
         LL_APB1_GRP1_DisableClock(LL_APB1_GRP1_PERIPH_USBD);
@@ -657,22 +663,21 @@ void CW_ConfigureUsbPaddlePins(bool enable)
 
         SYSTICK_DelayUs(GLITCH_SETTLE_US); // let the pins settle once, up front
 
-    } else {
-        // Restore PA11 and PA12 to USB alternate function.
-        // On PY32F071 the USB DM/DP function is AF10.
-        LL_GPIO_InitTypeDef init = {0};
-        init.Pin        = LL_GPIO_PIN_11 | LL_GPIO_PIN_12;
-        init.Mode       = LL_GPIO_MODE_ALTERNATE;
-        init.Alternate  = LL_GPIO_AF_10;
-        init.Pull       = LL_GPIO_PULL_NO;
-        init.Speed      = LL_GPIO_SPEED_FREQ_VERY_HIGH;
-        LL_GPIO_Init(GPIOA, &init);
+    } else if (s_usb_pins_taken) {
+        s_usb_pins_taken = false;
 
-        // Clear USB reset and re-enable the APB1 clock to restore USB functionality.
-        // Thse *should* be safe to do again if they were already correct
+        // Clearing the reset bit and restarting the clock is not enough: the
+        // peripheral lost its interrupt enables and endpoint setup, so the
+        // host's bus reset would go unanswered and it never enumerates.
         CLEAR_BIT(USBD->CR, USBD_CR_Reset);
-        LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_USBD);
-
+#ifdef ENABLE_USB
+        VCP_Reattach();
+#else
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_NO);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_NO);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_ANALOG);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_ANALOG);
+#endif
     }
 }
 
