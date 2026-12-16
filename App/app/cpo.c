@@ -34,6 +34,7 @@
 #include "app/cwkeyer.h"
 #include "app/cwmacro.h"
 #endif
+#include "app/cwsweep.h"
 
 #ifdef ENABLE_CODE_PRACTICE
 
@@ -120,6 +121,10 @@ void CPO_Exit(void)
 	GPIO_ResetOutputPin(GPIO_PIN_FLASHLIGHT);
 #endif
 	CPO_Call_SetMode(CPO_CALL_MODE_OFF);
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	if (CW_Sweep_Active())
+		CW_Sweep_Toggle();  // stop it, and restore the CWvol sidetone
+#endif
 	gCW_CpoActive = false;
 	gRequestDisplayScreen = DISPLAY_MAIN;
 	gUpdateDisplay = true;
@@ -157,6 +162,9 @@ void CPO_Tick(void)
 	}
 
 	CPO_Call_Tick10ms();
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	CW_Sweep_Tick10ms();
+#endif
 
 	if (s_needs_redraw | gCW_TX_DisplayUpdated) {
 		s_needs_redraw = false;
@@ -230,6 +238,12 @@ void CPO_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 	case KEY_0:
 		CPO_Call_ToggleAutoSpacing();
 		break;
+
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	case KEY_9:  // sidetone calibration sweep, test builds only
+		CW_Sweep_Toggle();
+		break;
+#endif
 
 	default:
 		break;

@@ -223,6 +223,14 @@ if(ENABLE_FEAT_NR7Y_FMC AND NOT ENABLE_FEAT_NR7Y_CW)
     message(FATAL_ERROR "ENABLE_FEAT_NR7Y_FMC requires ENABLE_FEAT_NR7Y_CW")
 endif()
 enable_feature(ENABLE_FEAT_NR7Y_FMC)
+# Sidetone calibration sweep in code practice (key 9), test builds only:
+# ./compile-firmware.sh CW -DENABLE_CW_SIDETONE_SWEEP=ON
+if(ENABLE_CW_SIDETONE_SWEEP AND NOT ENABLE_FEAT_NR7Y_CPO)
+    message(FATAL_ERROR "ENABLE_CW_SIDETONE_SWEEP requires ENABLE_FEAT_NR7Y_CPO")
+endif()
+enable_feature(ENABLE_CW_SIDETONE_SWEEP
+    app/cwsweep.c
+)
 
 # Millis support
 enable_feature(ENABLE_MILLIS

@@ -256,16 +256,22 @@ bool CW_KeyerAnyKeyDown(void)
 // Sidetone gain curve: level 0 is off (handled by BK4819_REG_70_TONE1_VALUE).
 // The Tone1 tuning gain alone bottoms out at 1, which is still loud with the volume
 // knob turned up for a weak station, so each level also sets the AF DAC gain
-// (REG_48, ~2 dB/step) while the sidetone plays. The DAC values are absolute: while
-// listening, RX audio's DAC gain is 0xF (RADIO_SetModulation), which is what the old
-// 6-level sidetone played at, so level 15 is the old top level and the scale doesn't
-// depend on the DAC calibration. Relative to level 15:
-//   1-7:   DAC 0, tuning gain halves per step     -72 to -36 dB, 6 dB/step
-//   8-10:  full tuning gain, DAC 0/3/6            -30, -24, -18 dB
-//   11-15: full tuning gain, DAC 8/11/13/14/15    -14, -8, -4, -2, 0 dB
-// Levels 6 and 11-15 are v1.x's levels 1-6 (CHIRP's v1.x image conversion maps them).
+// (REG_48) while the sidetone plays. The DAC values are absolute, so the scale
+// doesn't depend on the DAC calibration.
+//
+// Measured, not modeled (ENABLE_CW_SIDETONE_SWEEP, 600 Hz, 2026-12-15): neither
+// gain is what the BK4819 notes suggest. The tuning gain is far from linear (1 to
+// 64 is only ~12 dB, the lowest values sit on a floor), and the DAC gain is
+// compressive, not 2 dB/step (0 to 1 is +8.6 dB, ~1 dB/step from 3, ~0.8 near 15).
+// The two combine almost independently. Each level is the measured tone/DAC pair
+// nearest an even 3.66 dB step from the quietest pair (tone 4, DAC 0: -51.3 dB)
+// to the loudest (127, 15); level 3 interpolates the tone gain between 32 and 48.
+//   level:  1     2     3     4     5     6     7     8
+//   dB:   -51.3 -47.3 -44.0 -40.0 -36.6 -33.1 -29.2 -25.7
+//   level:  9    10    11    12    13    14    15
+//   dB:   -22.0 -18.3 -14.6 -11.1  -7.6  -3.5   0.0
 // RX audio gets its own DAC gain back after the hang time (RADIO_SetModulation, RADIO_SetupRegisters).
-// Retune by editing the table and rebuilding.
+// To retune, rerun the sweep and edit the table.
 typedef struct {
     uint8_t tone_gain;  // BK4819 Tone1 tuning gain, 0-127
     uint8_t dac_gain;   // AF DAC gain, 0-15
@@ -273,9 +279,9 @@ typedef struct {
 
 static const CW_SidetoneStep_t s_sidetone[CW_SIDETONE_LEVEL_MAX + 1] = {
     {   0,  0 },  // level 0 = off
-    {   1,  0 }, {   2,  0 }, {   4,  0 }, {   8,  0 }, {  16,  0 }, {  32,  0 }, {  64,  0 },
-    { 127,  0 }, { 127,  3 }, { 127,  6 },
-    { 127,  8 }, { 127, 11 }, { 127, 13 }, { 127, 14 }, { 127, 15 },
+    {   4,  0 }, {  24,  0 }, {  41,  0 }, {  16,  1 }, {   4,  2 },  // 1-5
+    {   4,  3 }, {  24,  3 }, {  32,  4 }, {  64,  3 }, {  24, 12 },  // 6-10
+    {  48, 11 }, {  64, 12 }, {  96,  9 }, { 127, 11 }, { 127, 15 },  // 11-15
 };
 
 void CW_ApplySidetoneGain(void)
