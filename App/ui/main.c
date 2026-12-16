@@ -2357,7 +2357,11 @@ void UI_DisplayMain(void)
 #endif
         const ModulationMode_t mod = vfoInfo->Modulation;
         switch (mod){
-            case MODULATION_FM: {
+            case MODULATION_FM:
+#ifdef ENABLE_FEAT_NR7Y_FMC
+            case MODULATION_FMC:  // FM underneath: same CT/DC sub-audio marker
+#endif
+            {
                 const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
                 const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_F4HWN
@@ -2368,6 +2372,14 @@ void UI_DisplayMain(void)
                 if (code_type < ARRAY_SIZE(code_list))
                     s = code_list[code_type];
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_FEAT_NR7Y_FMC
+                // "FMCW" where it fits: the smallest font has room before the power
+                // level, the classic layout's small font only for "FMC" before the
+                // CT/DC marker at x 22. Shown while transmitting too, unlike "FM".
+                if (mod == MODULATION_FMC)
+                    t = gSetting_set_gui ? gModulationStr[mod] : "FMCW";
+                else
+#endif
                 if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                     t = gModulationStr[mod];
 #endif
