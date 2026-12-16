@@ -22,14 +22,14 @@
 #ifndef APP_CWSWEEP_H
 #define APP_CWSWEEP_H
 
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+
 #include <stdbool.h>
 
-#ifdef ENABLE_CW_SIDETONE_SWEEP
 void CW_Sweep_Toggle(void);  // start, or stop a running sweep
 bool CW_Sweep_Active(void);
 void CW_Sweep_Tick10ms(void);
-#else
-static inline bool CW_Sweep_Active(void) { return false; }
+
 #endif
 
 #endif

@@ -25,11 +25,11 @@
 // Fixed timing, so cells are found by position even where a quiet one is
 // lost in the noise.
 
-#include "app/cwsweep.h"
-
 #ifdef ENABLE_CW_SIDETONE_SWEEP
 
 #include <stdint.h>
+
+#include "app/cwsweep.h"
 
 #include "app/cwkeyer.h"
 #include "driver/bk4819.h"

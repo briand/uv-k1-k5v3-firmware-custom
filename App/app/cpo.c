@@ -34,7 +34,9 @@
 #include "app/cwkeyer.h"
 #include "app/cwmacro.h"
 #endif
+#ifdef ENABLE_CW_SIDETONE_SWEEP
 #include "app/cwsweep.h"
+#endif
 
 #ifdef ENABLE_CODE_PRACTICE
 
