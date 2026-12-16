@@ -30,6 +30,19 @@ extern volatile uint32_t VCP_RxBufPointer;
 void VCP_Init();
 void VCP_Reattach(void);
 
+/* A host has enumerated the radio and is not suspended: PA11/PA12 belong to it. */
+static inline bool VCP_HostActive(void)
+{
+    return cdc_acm_host_active();
+}
+
+/* Bus resets seen since boot. Any host resets the bus before enumerating; so
+ * does a key shorting D+ and D- to ground, so this alone is no proof of a host. */
+static inline uint8_t VCP_BusResetCount(void)
+{
+    return cdc_acm_bus_reset_count();
+}
+
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
 bool VCP_K5ViewerPing(void);
 void VCP_K5ViewerSync(void);

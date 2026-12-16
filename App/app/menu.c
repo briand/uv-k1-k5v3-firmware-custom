@@ -156,7 +156,7 @@ static void MENU_SaveScanMixEditor(void)
 }
 
 #ifdef ENABLE_CW_MODULATOR
-bool gCwKeyInputCheckFailed = false;
+uint8_t gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
 bool gCwNoKeyerError = false;
 #endif
 
@@ -1131,14 +1131,16 @@ void MENU_AcceptSetting(void)
 			{
 				uint8_t new_mode = CW_KEY_INPUT_menu_to_bitmap[gSubMenuSelection];
 				// Validate key inputs before accepting
-				if (!CW_CheckKeyerInputs(new_mode)) {
-					// Keys stuck on the new input: drop the change, keep the current one
-					gCwKeyInputCheckFailed = true;
+				const CW_KeyCheck_t check = CW_CheckKeyerInputs(new_mode);
+				if (check != CW_KEYCHECK_OK) {
+					// Keys stuck on the new input, or a USB host has the port: drop the
+					// change, keep the current one
+					gCwKeyInputCheckFailed = check;
 					gSubMenuSelection = gEeprom.CW_KEY_INPUT_MENU;
 					gRequestDisplayScreen = DISPLAY_MENU;
 					break;
 				}
-				gCwKeyInputCheckFailed = false;
+				gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
 				gEeprom.CW_KEY_INPUT = new_mode;
 				gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
 				gCW_KeyInputMenuSaved = gSubMenuSelection;
@@ -1996,7 +1998,7 @@ Skip:
         gInputBoxIndex      = 0;
         gFlagRefreshSetting = true;
 #ifdef ENABLE_CW_MODULATOR
-        gCwKeyInputCheckFailed = false;
+        gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
         gCwNoKeyerError = false;
 #endif
 
@@ -2181,7 +2183,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
         gAskForConfirmation = 0;
         gIsInSubMenu        = true;
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when entering submenu
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when entering submenu
 		gCwNoKeyerError = false;
 #endif
 
@@ -2503,7 +2505,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
 #ifdef ENABLE_CW_MODULATOR
 	if (gIsInSubMenu && UI_MENU_GetCurrentMenuId() == MENU_CW_KEY_INPUT)
-		gCwKeyInputCheckFailed = false;  // Clear error when changing value with UP/DOWN
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing value with UP/DOWN
 	if (gIsInSubMenu && (UI_MENU_GetCurrentMenuId() >= MENU_CW_MSG1 && UI_MENU_GetCurrentMenuId() <= MENU_CW_MSG4))
 		gCwNoKeyerError = false;  // Clear error when changing value with UP/DOWN
 #endif
@@ -2512,7 +2514,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     {
         gMenuCursor = NUMBER_AddWithWraparound(gMenuCursor, -Direction, 0, gMenuListCount - 1);
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when changing menu items
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing menu items
 		gCwNoKeyerError = false;
 #endif
         gFlagRefreshSetting = true;

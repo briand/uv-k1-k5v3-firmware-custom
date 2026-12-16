@@ -24,6 +24,7 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "../app/cwmacro.h"
 	#include "../app/cwhardware.h"
+	#include "../app/cwkeyer.h"
 #endif
 #include "../bitmaps.h"
 #include "../board.h"
@@ -2149,7 +2150,8 @@ void UI_DisplayMenu(void)
 #ifdef ENABLE_CW_MODULATOR
 	if (UI_MENU_GetCurrentMenuId() == MENU_CW_KEY_INPUT && gCwKeyInputCheckFailed)
 	{	// display error when CW key validation fails
-		UI_PrintString("KEY ERR", menu_item_x1, menu_item_x2, 5, 8);
+		UI_PrintString(gCwKeyInputCheckFailed == CW_KEYCHECK_USB_HOST ? "USB CONN'D" : "KEY ERR",
+		               menu_item_x1, menu_item_x2, 5, 8);
 	}
 	
 	if ((UI_MENU_GetCurrentMenuId() >= MENU_CW_MSG1 && UI_MENU_GetCurrentMenuId() <= MENU_CW_MSG4) && gCwNoKeyerError)

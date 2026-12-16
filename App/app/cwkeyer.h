@@ -66,9 +66,19 @@ bool CW_KeyerAnyKeyDown(void);
 #define CW_PttIsKey()     true
 #endif
 
-// Check keyer inputs before mode change: returns true if inputs valid, false to abort
+typedef enum {
+	CW_KEYCHECK_OK = 0,    // inputs released: the mode can be used
+	CW_KEYCHECK_STUCK,     // a key input is held down
+	CW_KEYCHECK_USB_HOST,  // a USB port mode, but a host has the USB port
+} CW_KeyCheck_t;
+
+// Check keyer inputs before mode change; anything but CW_KEYCHECK_OK aborts it
 // new_mode: The CW_KeyInputType_t mode to validate
-bool CW_CheckKeyerInputs(uint8_t new_mode);
+CW_KeyCheck_t CW_CheckKeyerInputs(uint8_t new_mode);
+
+// Boot only, before the first CW_CheckKeyerInputs of a USB port mode: give a
+// host on the USB port the time to enumerate the radio, so the check sees it
+void CW_WaitForUsbHost(void);
 
 // Macro playback API
 // Start playback of macro (0-3). Sets playback active flag and loads macro.

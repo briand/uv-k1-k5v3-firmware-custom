@@ -994,7 +994,9 @@ static void DrawCWPopup(void)
 			break;
 		case CW_POPUP_KEY_INPUT:
 		case CW_POPUP_KEY_STUCK:
-			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK" : "KEY INPUT";
+		case CW_POPUP_USB_HOST:
+			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK"
+			      : (kind == CW_POPUP_USB_HOST)  ? "USB CONNECTED" : "KEY INPUT";
 			text  = NULL;
 			break;
 		default:

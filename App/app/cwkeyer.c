@@ -44,6 +44,9 @@
 #include "driver/keyboard.h"
 #include "driver/backlight.h"
 #include "ui/welcome.h"
+#ifdef ENABLE_USB
+#include "driver/vcp.h"
+#endif
 
 #include "external/printf/printf.h"
 
@@ -678,9 +681,33 @@ void CW_PlaybackIndicatorDeadline(void)
     }
 }
 
+// Boot only. VCP_Init has just dropped the radio off the bus and come back, and
+// the host takes a few hundred ms to enumerate it again (100 ms attach debounce,
+// bus reset, descriptors, configuration). Wait until it has, as long as there is
+// a sign of one: every host resets the bus within the quiet window. With nothing
+// on the port that window is the whole wait; a key shorting D+/D- to ground looks
+// like bus resets too, and waits out the cap before the stuck-key check finds it.
+// millis() starts right after VCP_Init, so these are times since the bus came back.
+#define CW_USB_HOST_QUIET_MS  600u   // no bus reset by then: no host
+#define CW_USB_HOST_MAX_MS    2000u  // a host still not done by then fails the check
+
+void CW_WaitForUsbHost(void)
+{
+#ifdef ENABLE_USB
+    while (!VCP_HostActive()) {
+        const uint32_t now = millis();
+        if (now >= CW_USB_HOST_MAX_MS)
+            break;
+        if (now >= CW_USB_HOST_QUIET_MS && VCP_BusResetCount() == 0)
+            break;
+        SYSTEM_DelayMs(10);
+    }
+#endif
+}
+
 // Check keyer inputs before mode change
-// Returns true if inputs are valid (released), false to abort mode change
-bool CW_CheckKeyerInputs(uint8_t new_mode)
+// Returns CW_KEYCHECK_OK if inputs are valid (released), anything else to abort mode change
+CW_KeyCheck_t CW_CheckKeyerInputs(uint8_t new_mode)
 {    
     // hard deconfig, get all pins in a known state
     CW_KeyerDeinit();
@@ -698,13 +725,27 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
     if (new_mode & CW_KEY_FLAG_NO_KEYER
         && !uses_port_ground
         && !uses_usb_port) {
-        return true;
+        return CW_KEYCHECK_OK;
     }
 
     // Button-only modes don't need validation (no port pins to check)
     if (!uses_port_ground && !uses_usb_port) {
-        return true;
+        return CW_KEYCHECK_OK;
     }
+
+#ifdef ENABLE_USB
+    // A host on the USB port pulls D+ and D- low through its 15k resistors, which
+    // reads as both paddles held. Don't take the pins from it: that would drop the
+    // session (UV Studio writing the firmware assets, CHIRP) for a key that can't
+    // be there. Checked after CW_KeyerDeinit, which gives back pins a USB port
+    // mode was holding: only then can a host have the port.
+    if (uses_usb_port && VCP_HostActive()) {
+#if CW_KEYER_DEBUG
+        { static const char m[] = "USB host connected, USB port mode refused\r\n"; UART_Send(m, sizeof(m) - 1); }
+#endif
+        return CW_KEYCHECK_USB_HOST;
+    }
+#endif
 
 #if CW_KEYER_DEBUG
     UART_Send("Checking CW keyer inputs\r\n", 26);
@@ -785,14 +826,14 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
 #if CW_KEYER_DEBUG
         UART_Send("CW keyer inputs valid\r\n", 24);
 #endif
-        return true;
+        return CW_KEYCHECK_OK;
     }
 #if CW_KEYER_DEBUG
     UART_Send("CW keyer inputs stuck\r\n", 24);
 #endif
 
 
-    return false;
+    return CW_KEYCHECK_STUCK;
 }
 
 CW_Action_t ptt_action(void)

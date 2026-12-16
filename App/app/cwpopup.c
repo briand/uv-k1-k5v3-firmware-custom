@@ -55,10 +55,11 @@ static void ApplyKeyInput(void)
 
 	const uint8_t mode = CW_KEY_INPUT_menu_to_bitmap[s_pending];
 
-	if (!CW_CheckKeyerInputs(mode)) {
+	const CW_KeyCheck_t check = CW_CheckKeyerInputs(mode);
+	if (check != CW_KEYCHECK_OK) {
 		// same as the menu: drop the change, keep the current input; the popup
 		// names the input that failed
-		CW_Popup_Show(CW_POPUP_KEY_STUCK);
+		CW_Popup_Show(check == CW_KEYCHECK_USB_HOST ? CW_POPUP_USB_HOST : CW_POPUP_KEY_STUCK);
 		return;
 	}
 
@@ -91,7 +92,7 @@ static void Close(bool confirm)
 	if (kind == CW_POPUP_KEYER_MODE)
 		ApplyKeyerMode();
 	else if (kind == CW_POPUP_KEY_INPUT)
-		ApplyKeyInput();  // may reopen as CW_POPUP_KEY_STUCK
+		ApplyKeyInput();  // may reopen as CW_POPUP_KEY_STUCK or CW_POPUP_USB_HOST
 }
 
 // Also restarts the idle time of the popup already showing
