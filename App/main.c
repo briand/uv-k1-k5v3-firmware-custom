@@ -256,6 +256,17 @@ void Main(void)
     }
 
 #ifdef ENABLE_CW_MODULATOR
+    // Both the TRS startup probe and the keyer take PA10 (USART1 RX)
+    // as paddle ground. Keep UART available for the entire install boot,
+    // including the host's readback after asset validation. With the cable
+    // removed, a normal restart probes the saved TRS input as usual.
+#if defined(ENABLE_FEAT_F4HWN_FW_ASSETS) && defined(ENABLE_UART)
+    const bool deferTrs = !FW_ASSETS_IsValid() &&
+        (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_PORT_GROUND);
+#else
+    const bool deferTrs = false;
+#endif
+
     if(gF_LOCK)  // handkey mode at startup if in hidden menu tech mode
     {
     	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
@@ -264,7 +275,7 @@ void Main(void)
 		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
     }
 	// Check CW keyer inputs at startup - if stuck, fall back to handkey mode
-	else if (!CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT)) {
+	else if (!deferTrs && !CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT)) {
 		gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
 		gEeprom.CW_KEY_INPUT_MENU = 0;
 		gRequestSaveSettings = true;
@@ -440,7 +451,7 @@ void Main(void)
 #ifdef ENABLE_CW_MODULATOR
         static uint32_t s_last_millis = 0;
         const uint32_t current_millis = millis();
-        if (millis_since(s_last_millis) > 0) {
+        if (!deferTrs && millis_since(s_last_millis) > 0) {
             s_last_millis = current_millis;
             CW_AppUpdate(); 
         }
