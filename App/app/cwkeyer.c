@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "app/cwkeyer.h"
+#include "driver/cw_timer.h"
 #include "app/cwhardware.h"
 #include "app/cwmacro.h"
 #include "audio.h"
@@ -244,16 +245,78 @@ static const CW_SidetoneStep_t s_sidetone[CW_SIDETONE_LEVEL_MAX + 1] = {
     { 127,  8 }, { 127, 11 }, { 127, 13 }, { 127, 14 }, { 127, 15 },
 };
 
-void CW_ApplySidetoneGain(void)
+// Local Tone1 envelope only. Neither RF edge waits for the audio ramp.
+static volatile enum { TONE_IDLE, TONE_ATTACK, TONE_HELD, TONE_RELEASE, TONE_GAP } s_tonePhase;
+static volatile uint8_t s_toneFrom, s_toneTo, s_toneGain;
+
+static void SetToneGain(uint8_t gain)
 {
+    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(gain));
+    s_toneGain = gain;
+}
+
+void CW_SidetoneStart(uint16_t frequency)
+{
+    CW_TimerCancel(CW_TIMER_TONE);
     uint8_t level = gEeprom.CW_SIDETONE_LEVEL;
     if (level > CW_SIDETONE_LEVEL_MAX) {
         level = CW_SIDETONE_LEVEL_MAX;
     }
     const CW_SidetoneStep_t *step = &s_sidetone[level];
 
-    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(step->tone_gain));
+    // Keep Tone1 enabled through gaps. Zero gain disables the generator
+    // entirely, so only use it for an explicitly muted sidetone.
+    if (s_tonePhase == TONE_IDLE || !level) {
+        BK4819_SetScrambleFrequencyControlWord(0);
+        SetToneGain(level ? 1 : 0);
+    }
     BK4819_SetAfDacGain(step->dac_gain);
+    if (level)
+        BK4819_SetScrambleFrequencyControlWord(frequency);
+    s_toneFrom = s_toneGain;
+    s_toneTo = step->tone_gain;
+    s_tonePhase = level ? TONE_ATTACK : TONE_IDLE;
+    if (level)
+        CW_TimerStart(CW_TIMER_TONE);
+}
+
+void CW_SidetoneRelease(void)
+{
+    if (s_tonePhase != TONE_ATTACK && s_tonePhase != TONE_HELD)
+        return;
+    CW_TimerCancel(CW_TIMER_TONE);
+    s_toneFrom = s_toneGain;
+    s_toneTo = 1;
+    s_tonePhase = TONE_RELEASE;
+    CW_TimerStart(CW_TIMER_TONE);
+}
+
+void CW_SidetoneStop(void)
+{
+    CW_TimerCancel(CW_TIMER_TONE);
+    if (s_tonePhase == TONE_IDLE)
+        return;
+    if (s_tonePhase != TONE_GAP)
+        BK4819_SetScrambleFrequencyControlWord(0);
+    s_tonePhase = TONE_IDLE;
+}
+
+void CW_SidetoneTick(uint32_t ms)
+{
+    if (s_tonePhase != TONE_ATTACK && s_tonePhase != TONE_RELEASE)
+        return;
+
+    const uint8_t gain = CW_EdgeValue(s_toneFrom, s_toneTo, ms);
+    if (gain != s_toneGain)
+        SetToneGain(gain);
+    if (ms >= CW_EDGE_MS) {
+        if (s_tonePhase == TONE_RELEASE) {
+            BK4819_SetScrambleFrequencyControlWord(0);
+            s_tonePhase = TONE_GAP;
+        } else {
+            s_tonePhase = TONE_HELD;
+        }
+    }
 }
 
 // Farnsworth spacing (ARRL, KE3Z): characters keep the keyer's timing and only the

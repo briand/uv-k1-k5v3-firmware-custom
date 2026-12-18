@@ -125,6 +125,7 @@ void CPO_Exit(void)
 	gUpdateDisplay = true;
 	gUpdateStatus = true;
 #ifdef ENABLE_CW_MODULATOR
+	CW_SidetoneStop();
 	// Hand back the modulation CPO_Enter borrowed; the reconfigure below applies it
 	// and drops the keyer's claim on PTT if we are no longer in CW.
 	gTxVfo->Modulation = s_saved_modulation;
