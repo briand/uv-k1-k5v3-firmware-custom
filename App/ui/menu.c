@@ -579,7 +579,7 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 #ifdef ENABLE_CW_MODULATOR
 static const uint8_t CatCw[] = {
     MENU_CW_FREQ, MENU_CW_SIDETONE_LEVEL, MENU_CW_KEYER_MODE, MENU_CW_KEY_WPM,
-    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG, MENU_CW_DISPLAY, MENU_CW_MSG1,
+    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG, MENU_CW_DISPLAY, MENU_CW_STATIC, MENU_CW_MSG1,
     MENU_CW_MSG2, MENU_CW_MSG3, MENU_CW_MSG4, MENU_CW_MSG_REPEAT, MENU_CW_ROGER_DITS,
     MENU_CW_ROGER_TYPE,
 };
@@ -1775,6 +1775,11 @@ void UI_DisplayMenu(void)
 
 		case MENU_CW_HANG:
 			sprintf(String, "Hang\n%d ms", gSubMenuSelection * 10);
+			break;
+
+		case MENU_CW_STATIC:
+			strcpy(String, "CW Static\n");
+			FW_ASSETS_STRCPY(String + 10, gSubMenu_OFF_ON, gSubMenuSelection);
 			break;
 
 		case MENU_CW_DISPLAY:
