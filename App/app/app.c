@@ -2008,6 +2008,14 @@ void APP_TimeSlice10ms(void)
     bool gUpdateDisplayCurrent = gUpdateDisplay;
     bool gUpdateStatusCurrent  = gUpdateStatus;
 
+#ifdef ENABLE_CW_MODULATOR
+    // Leave redraws queued: a blocking LCD transfer can outlast the RF edge.
+    if (RADIO_CW_PaRamping()) {
+        gUpdateDisplayCurrent = false;
+        gUpdateStatusCurrent = false;
+    }
+#endif
+
     if (gUpdateDisplayCurrent) {
         gUpdateDisplay = false;
     }

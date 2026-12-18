@@ -204,6 +204,7 @@ enable_feature(ENABLE_SCAN_RANGES)
 # CW modulator sources and timer
 enable_feature(ENABLE_FEAT_NR7Y_CW
     app/cwapp.c
+    driver/cw_timer.c
     app/cwkeyer.c
     app/cwhardware.c
     app/cwmacro.c

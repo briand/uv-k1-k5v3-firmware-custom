@@ -246,9 +246,6 @@ void FUNCTION_Transmit_CW()
 	// Don't send AF to RF during CW
 	BK4819_EnterTxMute();	
 
-	CW_ApplySidetoneGain();
-	BK4819_SetAF(BK4819_AF_ALAM);
-
 	gEnableSpeaker = true;
 	RADIO_CW_BeginResume();
 }

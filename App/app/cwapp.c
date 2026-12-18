@@ -69,8 +69,20 @@ static uint16_t TxDisplayHoldoff(void)
 	}
 }
 
+// Route silent Tone1 before the speaker's existing settling interval.
+static void EnableSidetoneSpeaker(void)
+{
+    BK4819_SetScrambleFrequencyControlWord(0);
+    BK4819_SetAF(BK4819_AF_ALAM);
+    AUDIO_AudioPathOn();
+}
+
 static void LocalSidetoneRelease(void)
 {
+	CW_SidetoneStop();
+	// If only the sidetone needed the speaker, close it before restoring RX gain.
+	if (!gEnableSpeaker && !gMonitor)
+		AUDIO_AudioPathOff();
 	s_local_sidetone_held = false;
 	RADIO_SetModulation(gRxVfo->Modulation);  // also puts RX's DAC gain (0xF) back
 }
@@ -110,6 +122,7 @@ void CW_EndTxNow(void)
 void CW_OverlayEnter(void)
 {
 	CW_StopPlayback();
+	CW_SidetoneStop();
 	if (gCW_State != CW_INACTIVE) {
 		gPttIsPressed = false;
 		CW_EndTxNow();
@@ -207,14 +220,13 @@ void CW_AppUpdate(void)
 		{
 			case CW_ACTION_CARRIER_ON:
 				if (gCW_State == CW_INACTIVE && !AUDIO_IsAudioPathOn()) {
-					AUDIO_AudioPathOn();
+					EnableSidetoneSpeaker();
 					SYSTEM_DelayMs(10);
 				}
 				BACKLIGHT_TurnOn();
 				// gain before ALAM, so the tone path never opens at RX's DAC gain
-				CW_ApplySidetoneGain();
+				CW_SidetoneStart(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
 				BK4819_SetAF(BK4819_AF_ALAM);
-				BK4819_SetScrambleFrequencyControlWord(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
 				#ifdef ENABLE_FLASHLIGHT
 				if (gCW_FlashlightSending) {
 					GPIO_SetOutputPin(GPIO_PIN_FLASHLIGHT);
@@ -232,7 +244,7 @@ void CW_AppUpdate(void)
 				// fall through
 			case CW_ACTION_CARRIER_OFF:
 				// ALAM and the sidetone gain stay until the hang time passes (CPO keeps them)
-				BK4819_SetScrambleFrequencyControlWord(0);
+				CW_SidetoneRelease();
 				#ifdef ENABLE_FLASHLIGHT
 				if (gCW_FlashlightSending) {
 					GPIO_ResetOutputPin(GPIO_PIN_FLASHLIGHT);
@@ -260,11 +272,16 @@ void CW_AppUpdate(void)
 
 			if (gCW_State == CW_INACTIVE)
 			{
-				if (!AUDIO_IsAudioPathOn()) {
-					AUDIO_AudioPathOn();
+				const bool openedSpeaker = !AUDIO_IsAudioPathOn();
+				if (openedSpeaker) {
+					EnableSidetoneSpeaker();
 					SYSTEM_DelayMs(20);
 				}
 				RADIO_PrepareTX();
+				if (openedSpeaker && gCW_State == CW_INACTIVE) {
+					AUDIO_AudioPathOff();
+					RADIO_SetModulation(gRxVfo->Modulation);
+				}
 				// refused (TX DISABLE, BAT LOW, ...): nothing will clear PTT later, and
 				// a held PTT stops the VFO state from timing back to the frequency
 				if (gCW_State == CW_INACTIVE)

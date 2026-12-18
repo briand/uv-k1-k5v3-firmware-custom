@@ -115,7 +115,7 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_DISPLAY_COUNT          4
 #define CW_DISPLAY_HOLDOFF_UNIT   200
 
-// Sidetone level (CWvol menu): 0 = off; see CW_ApplySidetoneGain for the gain curve
+// Sidetone level (CWvol menu): 0 = off; see CW_SidetoneStart for the gain curve
 #define CW_SIDETONE_LEVEL_MAX     15
 #define CW_SIDETONE_LEVEL_DEFAULT 7
 
@@ -458,7 +458,7 @@ typedef struct {
 	union {
 		struct {
 			uint8_t CW_TONE_FREQUENCY;        // 10s of Hz (60 = 600 Hz), CW_TONE_*
-			uint8_t CW_SIDETONE_LEVEL;        // 0 = off, 1-15 (see CW_ApplySidetoneGain)
+			uint8_t CW_SIDETONE_LEVEL;        // 0 = off, 1-15 (see CW_SidetoneStart)
 			uint8_t CW_KEY_WPM;
 			uint8_t CW_KEYER_MODE;            // CW_IambicMode_t
 			uint8_t CW_KEY_INPUT_MENU;        // index into CW_KEY_INPUT_menu_to_bitmap
