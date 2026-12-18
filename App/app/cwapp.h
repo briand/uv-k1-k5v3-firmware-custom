@@ -30,6 +30,9 @@ void CW_AppUpdate(void);
 // (Repeater Tail Tone Elimination is invalid for CW).
 void CW_EndTxNow(void);
 
+// Hold RX gain low during the normal CW break-in return.
+bool CW_ReturningToRx(void);
+
 // True while the local-only sidetone (no RF) holds the audio path, from the first
 // element until the hang time passes with the key up.
 bool CW_LocalSidetoneHeld(void);
