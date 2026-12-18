@@ -167,6 +167,7 @@
     MENU_ITEM("CWbkin",      MENU_CW_BKIN       )
     MENU_ITEM("CWhang",      MENU_CW_HANG       )
     MENU_ITEM("CWdisp",      MENU_CW_DISPLAY    )
+    MENU_ITEM("CWstat",      MENU_CW_STATIC     )
 #endif
 
     // hidden menu items from here on

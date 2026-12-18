@@ -1233,6 +1233,10 @@ void UI_DisplayAudioScope(void)
 
 void DisplayRSSIBar(const bool now)
 {
+#ifdef ENABLE_CW_MODULATOR
+    if (APP_CWDisplayFrozen())
+        return;
+#endif
 #if defined(ENABLE_RSSI_BAR)
     if (APP_IsScreenSaverDisplayed())
         return;
@@ -1267,7 +1271,11 @@ void DisplayRSSIBar(const bool now)
     //sprintf(String, "%d", RxBlink);
     //UI_PrintStringSmallBold(String, 80, 0, RxLine);
 
-    if(RxLine >= 0 && center_line != CENTER_LINE_IN_USE)
+    if (RxLine >= 0 && center_line != CENTER_LINE_IN_USE
+#ifdef ENABLE_CW_MODULATOR
+        && !(gEeprom.CW_DISP_STATIC && gTxVfo->Modulation == MODULATION_CW)
+#endif
+    )
     {
         static bool clean = false;
         uint8_t *p_line0 = gFrameBuffer[RxLine + 0];
@@ -1559,6 +1567,10 @@ static void UI_MAIN_DrawFullWatchArrows(uint8_t x, uint8_t phase)
 
 void UI_MAIN_UpdateFullWatchArrows(void)
 {
+#ifdef ENABLE_CW_MODULATOR
+    if (APP_CWDisplayFrozen())
+        return;
+#endif
     if (!gFullWatchArrowsVisible ||
         gScreenToDisplay != DISPLAY_MAIN ||
         center_line != CENTER_LINE_NONE ||
@@ -1665,6 +1677,10 @@ static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 
 void UI_DisplayMain(void)
 {
+#ifdef ENABLE_CW_MODULATOR
+    if (APP_CWDisplayFrozen())
+        return;
+#endif
     char               String[22];
 
     center_line = CENTER_LINE_NONE;
