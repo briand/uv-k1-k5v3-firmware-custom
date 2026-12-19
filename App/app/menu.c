@@ -23,6 +23,7 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "app/cwmacro.h"
 	#include "app/cwhardware.h"
+	#include "app/cwapp.h"
 #endif
 #include "app/dtmf.h"
 #if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG) && defined(ENABLE_FMRADIO_EMBEDDED)
@@ -155,7 +156,7 @@ static void MENU_SaveScanMixEditor(void)
 }
 
 #ifdef ENABLE_CW_MODULATOR
-bool gCwKeyInputCheckFailed = false;
+uint8_t gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
 bool gCwNoKeyerError = false;
 #endif
 
@@ -525,6 +526,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			break;
 
 		case MENU_CW_BKIN:
+		case MENU_CW_GND:
 			*pMin = 0;  // off
 			*pMax = 1;  // on
 			break;
@@ -533,6 +535,13 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			*pMin = CW_HANG_10MS_MIN;  // 10 ms steps
 			*pMax = CW_HANG_10MS_MAX;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			*pMin = FMC_HANG_10MS_MIN;  // 10 ms steps
+			*pMax = FMC_HANG_10MS_MAX;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			*pMin = 0;
@@ -1096,12 +1105,22 @@ void MENU_AcceptSetting(void)
 			break;
 
 		case MENU_CW_BKIN:
-			gEeprom.CW_BREAKIN_ENABLE = gSubMenuSelection;  // 0=off, 1=on
+			CW_SetBreakIn(gSubMenuSelection);  // 0=off, 1=on
+			break;
+
+		case MENU_CW_GND:
+			gEeprom.CW_USB_GROUNDED = gSubMenuSelection;  // 0=off, 1=on
 			break;
 
 		case MENU_CW_HANG:
 			gEeprom.CW_HANG_10MS = gSubMenuSelection;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gEeprom.FMC_HANG_10MS = gSubMenuSelection;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			gEeprom.CW_DISPLAY_DURATION = gSubMenuSelection;
@@ -1112,18 +1131,19 @@ void MENU_AcceptSetting(void)
 			{
 				uint8_t new_mode = CW_KEY_INPUT_menu_to_bitmap[gSubMenuSelection];
 				// Validate key inputs before accepting
-				if (!CW_CheckKeyerInputs(new_mode)) {
-					// Validation failed - keys stuck
-					gCwKeyInputCheckFailed = true;
-					gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY; // Revert to safe default
-					gEeprom.CW_KEY_INPUT_MENU = 0;
+				const CW_KeyCheck_t check = CW_CheckKeyerInputs(new_mode);
+				if (check != CW_KEYCHECK_OK) {
+					// Keys stuck on the new input, or a USB host has the port: drop the
+					// change, keep the current one
+					gCwKeyInputCheckFailed = check;
+					gSubMenuSelection = gEeprom.CW_KEY_INPUT_MENU;
 					gRequestDisplayScreen = DISPLAY_MENU;
-				} else 
-				{
-					gCwKeyInputCheckFailed = false;
-					gEeprom.CW_KEY_INPUT = new_mode;
-					gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+					break;
 				}
+				gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
+				gEeprom.CW_KEY_INPUT = new_mode;
+				gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+				gCW_KeyInputMenuSaved = gSubMenuSelection;
 			}
 			gFlagReconfigureVfos = true;  // Reconfigure VFOs to apply new key input settings
 			break;
@@ -1136,7 +1156,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 1, user selected "record new"
 			if (gSubMenuSelection == 1) {
 				// Check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1150,7 +1170,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 2, user selected "play", 3 is "repeat"
 			else if (gSubMenuSelection == 2 || gSubMenuSelection == 3) {
 				// Check if we're in CW mode (playback requires CW mode active)
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					gCwNoKeyerError = true;
 					gSubMenuSelection = 0; // Reset selection to "show"
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1590,9 +1610,19 @@ void MENU_ShowCurrentSetting(void)
 			gSubMenuSelection = gEeprom.CW_BREAKIN_ENABLE;
 			break;
 
+		case MENU_CW_GND:
+			gSubMenuSelection = gEeprom.CW_USB_GROUNDED;
+			break;
+
 		case MENU_CW_HANG:
 			gSubMenuSelection = gEeprom.CW_HANG_10MS;
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gSubMenuSelection = gEeprom.FMC_HANG_10MS;
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			gSubMenuSelection = gEeprom.CW_DISPLAY_DURATION;
@@ -1968,7 +1998,7 @@ Skip:
         gInputBoxIndex      = 0;
         gFlagRefreshSetting = true;
 #ifdef ENABLE_CW_MODULATOR
-        gCwKeyInputCheckFailed = false;
+        gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
         gCwNoKeyerError = false;
 #endif
 
@@ -2153,7 +2183,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
         gAskForConfirmation = 0;
         gIsInSubMenu        = true;
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when entering submenu
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when entering submenu
 		gCwNoKeyerError = false;
 #endif
 
@@ -2318,7 +2348,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
 			    && gSubMenuSelection == 1)
 			{
 				// User is confirming "record new?" - check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gFlagAcceptSetting = false;  // Don't accept the setting
@@ -2475,7 +2505,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
 #ifdef ENABLE_CW_MODULATOR
 	if (gIsInSubMenu && UI_MENU_GetCurrentMenuId() == MENU_CW_KEY_INPUT)
-		gCwKeyInputCheckFailed = false;  // Clear error when changing value with UP/DOWN
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing value with UP/DOWN
 	if (gIsInSubMenu && (UI_MENU_GetCurrentMenuId() >= MENU_CW_MSG1 && UI_MENU_GetCurrentMenuId() <= MENU_CW_MSG4))
 		gCwNoKeyerError = false;  // Clear error when changing value with UP/DOWN
 #endif
@@ -2484,7 +2514,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     {
         gMenuCursor = NUMBER_AddWithWraparound(gMenuCursor, -Direction, 0, gMenuListCount - 1);
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when changing menu items
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing menu items
 		gCwNoKeyerError = false;
 #endif
         gFlagRefreshSetting = true;

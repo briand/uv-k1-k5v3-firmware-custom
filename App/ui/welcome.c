@@ -233,12 +233,12 @@ void UI_DisplayReleaseKeys(void)
 }
 
 #ifdef ENABLE_CW_MODULATOR
-void UI_DisplayReleasePaddle(void)
+void UI_DisplayReleasePaddle(bool usb_host)
 {
 	memset(gStatusLine,  0, sizeof(gStatusLine));
 	UI_DisplayClear();
 
-	UI_PrintString("CW KEY STUCK", 0, 127, 0, 10);
+	UI_PrintString(usb_host ? "USB CONNECTED" : "CW KEY STUCK", 0, 127, 0, 10);
 	UI_PrintString("Port Input", 0, 127, 2, 10);
 	UI_PrintString("disabled", 0, 127, 4, 10);
 

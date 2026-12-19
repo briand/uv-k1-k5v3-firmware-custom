@@ -1166,8 +1166,9 @@ static void CheckRadioInterrupts(void)
         return;
 
 	#ifdef ENABLE_CW_MODULATOR
-		if (gCW_CpoActive || CW_LocalSidetoneHeld() || ( gCurrentFunction == FUNCTION_TRANSMIT && gTxVfo->Modulation == MODULATION_CW))
-			return;  // no interrupts during CW TX, the local sidetone or CPO app
+		if (gCW_CpoActive || CW_LocalSidetoneHeld() || ( gCurrentFunction == FUNCTION_TRANSMIT
+			&& (gTxVfo->Modulation == MODULATION_CW || CW_FmcKeyed())))
+			return;  // no interrupts during CW or keyed FMC TX, the local sidetone or CPO app
 	#endif
 
     while (BK4819_ReadRegister(BK4819_REG_0C) & 1u) { // BK chip interrupt request
@@ -1790,7 +1791,9 @@ void CheckKeys(void)
 
 // -------------------- PTT ------------------------
 #ifdef ENABLE_CW_MODULATOR
-	if (!gCW_KeyerManagesPtt)   // CW keyer owns PTT entirely when active
+	// CW keyer owns PTT entirely when active, and keyed FMC owns the transmitter: a
+	// PTT held through it (FMC's USB Port modes) is seen once the transmission ends
+	if (!gCW_KeyerManagesPtt && !CW_FmcKeyed())
     {
 #endif
     const bool serialConfigInProgress = SerialConfigInProgress();
@@ -1993,6 +1996,7 @@ void APP_TimeSlice10ms(void)
     if (gCurrentFunction == FUNCTION_TRANSMIT 
 #ifdef ENABLE_CW_MODULATOR
 		&& gCurrentVfo->Modulation != MODULATION_CW
+		&& !CW_FmcKeyed()  // keyed FMC: no mic audio to show
 #endif
 	)
     {   // transmitting
@@ -2844,8 +2848,8 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
                 goto Skip;
             }
 #ifdef ENABLE_CW_MODULATOR
-        if (gCurrentVfo->Modulation == MODULATION_CW) {
-            // Disable DTMF/tone transmission when in CW mode
+        if (gCurrentVfo->Modulation == MODULATION_CW || CW_FmcKeyed()) {
+            // Disable DTMF/tone transmission when in CW mode or keying FMC
             goto Skip;
         }
 #endif
@@ -3031,7 +3035,7 @@ Skip:
         RADIO_SelectVfos();
 
 #ifdef ENABLE_CW_MODULATOR
-		CW_KeyerReconfigure(gTxVfo->Modulation==MODULATION_CW);
+		CW_KeyerReconfigure(CW_KeyerWanted());
 		gUpdateStatus = true;   // the key input shows on the status bar
 		gMonitor = (gRxVfo->Modulation == MODULATION_CW ||
 		            gRxVfo->Modulation == MODULATION_USB);

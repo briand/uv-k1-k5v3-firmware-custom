@@ -308,10 +308,8 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             } else {
 #endif
 #ifdef ENABLE_CW_MODULATOR
-                if (gTxVfo->Modulation == MODULATION_CW) {
-                    gEeprom.CW_BREAKIN_ENABLE = !gEeprom.CW_BREAKIN_ENABLE;
-                    gRequestSaveSettings = true;
-                    gUpdateStatus        = true;
+                if (gTxVfo->Modulation == MODULATION_CW || RADIO_IsFmc(gTxVfo->Modulation)) {
+                    CW_SetBreakIn(!gEeprom.CW_BREAKIN_ENABLE);
                     break;
                 }
 #endif
