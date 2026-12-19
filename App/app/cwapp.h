@@ -26,8 +26,9 @@
 void CW_AppUpdate(void);
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
-// FMC's key-up cue on the wake press. On for now; meant to become a menu setting.
-extern bool gFMC_KeyupCue;
+// FMC's cues: rising on the wake press, falling before TX drops. On for now; meant to
+// become a menu setting.
+extern bool gFMC_TxCues;
 #endif
 
 // Set break-in (long press of 7, the CWbkin menu, the CW BK key action) and save it. In FMC,

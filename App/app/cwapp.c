@@ -95,19 +95,26 @@ static bool     s_fmc_leadin;         // playback is waiting out its lead-in
 static uint32_t s_fmc_up_ms;          // wake press: when its keys were last seen down
 static uint32_t s_fmc_leadin_ms;      // when the lead-in started
 
-// Key-up cue: a short rising two-note "ba-doop" on the wake press, telling the
-// operator TX is up but nothing is being sent yet. It plays on the sidetone's tone
-// generator, which in FMC also drives the modulator, so the TX audio is muted while
-// it plays. An experiment: the notes and lengths are constants to tune by ear.
-bool gFMC_KeyupCue = true;
+// TX cues: a short rising two-note "ba-doop" on the wake press, telling the operator
+// TX is up but nothing is being sent yet, and the same notes falling once the hang
+// time runs out, just before TX drops. They play on the sidetone's tone generator,
+// which in FMC also drives the modulator, so the TX audio is muted while they play.
+// An experiment: the notes and lengths are constants to tune by ear.
+bool gFMC_TxCues = true;
 
-#define FMC_CUE_NOTE1_MS     150
-#define FMC_CUE_NOTE2_MS     150
-#define FMC_CUE_RATIO_NUM    3      // second note a fifth above the initial pitch;
+#define FMC_CUE_NOTE1_MS     100
+#define FMC_CUE_NOTE2_MS     100
+#define FMC_CUE_TX_START_MS  40     // added to the rising cue's first note, whose start
+                                    // is lost while the audio comes up after TX starts
+#define FMC_CUE_LOW_HZ       350
+#define FMC_CUE_RATIO_NUM    3      // high note a fifth above the low one;
 #define FMC_CUE_RATIO_DEN    2      // 126/100 is a major third (2^(1/3))
+#define FMC_CUE_HIGH_HZ      (FMC_CUE_LOW_HZ * FMC_CUE_RATIO_NUM / FMC_CUE_RATIO_DEN)
 
 static uint8_t  s_fmc_cue;            // 0 off, 1 first note, 2 second note
+static bool     s_fmc_cue_falling;    // the end-of-TX cue, high note first
 static uint32_t s_fmc_cue_ms;         // when the current note started
+static bool     s_fmc_ending;         // hang ran out: TX drops when the falling cue is done
 
 static void FmcCueStop(void)
 {
@@ -118,21 +125,24 @@ static void FmcCueStop(void)
 	BK4819_ExitTxMute();
 }
 
-static void FmcCueStart(void)
+static void FmcCueStart(bool falling)
 {
-	if (!gFMC_KeyupCue || gEeprom.CW_SIDETONE_LEVEL == 0)  // level 0 mutes the sidetone too
+	if (!gFMC_TxCues || gEeprom.CW_SIDETONE_LEVEL == 0)  // level 0 mutes the sidetone too
 		return;
 	BK4819_EnterTxMute();
-	BK4819_SetScrambleFrequencyControlWord(350);
+	BK4819_SetScrambleFrequencyControlWord(falling ? FMC_CUE_HIGH_HZ : FMC_CUE_LOW_HZ);
+	s_fmc_cue_falling = falling;
 	s_fmc_cue = 1;
 	s_fmc_cue_ms = millis();
 }
 
 static void FmcCueTick(void)
 {
-	if (s_fmc_cue == 1 && millis_since(s_fmc_cue_ms) >= FMC_CUE_NOTE1_MS) {
+	const uint32_t note1_ms = FMC_CUE_NOTE1_MS + (s_fmc_cue_falling ? 0 : FMC_CUE_TX_START_MS);
+
+	if (s_fmc_cue == 1 && millis_since(s_fmc_cue_ms) >= note1_ms) {
 		BK4819_SetScrambleFrequencyControlWord(
-			350 * FMC_CUE_RATIO_NUM / FMC_CUE_RATIO_DEN);
+			s_fmc_cue_falling ? FMC_CUE_LOW_HZ : FMC_CUE_HIGH_HZ);
 		s_fmc_cue = 2;
 		s_fmc_cue_ms = millis();
 	}
@@ -147,6 +157,7 @@ static void FmcReset(void)
 	s_fmc_wake = false;
 	s_fmc_tone = false;
 	s_fmc_leadin = false;
+	s_fmc_ending = false;
 }
 
 // Key FM TX up silently. False if TX was refused (TX DISABLE, BAT LOW, ...).
@@ -229,11 +240,12 @@ static void FmcKeying(CW_Action_t action)
 				s_fmc_wake = true;
 				s_fmc_up_ms = millis();
 				CW_KeyerResetRuntime();
-				FmcCueStart();
+				FmcCueStart(false);
 			}
 			if (s_fmc_wake || s_fmc_tone)
 				return;
-			FmcCueStop();  // keying straight after the wake press cuts the cue short
+			FmcCueStop();  // keying cuts either cue short
+			s_fmc_ending = false;  // and during the falling one, keeps TX up
 			RADIO_FMC_Tone(true);
 			s_fmc_tone = true;
 			break;
@@ -581,8 +593,15 @@ void CW_AppUpdate(void)
 	// ---- FMC hang → end TX. Never mid-playback: its gaps can outlast a short hang. ----
 	if (fmc && gCW_State == CW_TRANSMITTING && !s_fmc_wake && !s_fmc_tone && !gCW_PlaybackActive
 		&& millis_since(gCW_SuspendCounter_1ms) >= gEeprom.FMC_HANG_10MS * 10u) {
-		gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
-		FmcEndTx();
+		// with a very short hang the wake press's cue may still be playing: it finishes first
+		if (!s_fmc_cue && !s_fmc_ending) {
+			s_fmc_ending = true;
+			FmcCueStart(true);
+		}
+		if (!s_fmc_cue) {  // done, or cues are off
+			gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
+			FmcEndTx();
+		}
 	}
 #endif
 
