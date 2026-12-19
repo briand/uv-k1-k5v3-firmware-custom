@@ -185,6 +185,44 @@ struct usbd_endpoint cdc_in_ep = {
 struct usbd_interface intf0;
 struct usbd_interface intf1;
 
+/* Bus state for VCP_HostActive(). CherryUSB's configured flag survives the
+ * cable being pulled (no bus reset comes), but the idle bus then suspends the
+ * device: configured and not suspended is a host that is there. */
+static volatile bool    cdc_acm_suspended;
+static volatile uint8_t cdc_acm_bus_resets;
+static void (*cdc_class_notify)(uint8_t event, void *arg);
+
+static void cdc_acm_notify(uint8_t event, void *arg)
+{
+    switch (event) {
+        case USBD_EVENT_RESET:
+            cdc_acm_bus_resets++;
+            cdc_acm_suspended = false;
+            break;
+        case USBD_EVENT_RESUME:
+            cdc_acm_suspended = false;
+            break;
+        case USBD_EVENT_SUSPEND:
+            cdc_acm_suspended = true;
+            break;
+        default:
+            break;
+    }
+
+    if (cdc_class_notify)
+        cdc_class_notify(event, arg);
+}
+
+bool cdc_acm_host_active(void)
+{
+    return usb_device_is_configured() && !cdc_acm_suspended;
+}
+
+uint8_t cdc_acm_bus_reset_count(void)
+{
+    return cdc_acm_bus_resets;
+}
+
 void cdc_acm_init(cdc_acm_rx_buf_t rx_buf)
 {
     // client_rx_buf = rx_buf;
@@ -193,6 +231,8 @@ void cdc_acm_init(cdc_acm_rx_buf_t rx_buf)
 
     usbd_desc_register(cdc_descriptor);
     usbd_add_interface(usbd_cdc_acm_init_intf(&intf0));
+    cdc_class_notify     = intf0.notify_handler;  // one interface is enough: every
+    intf0.notify_handler = cdc_acm_notify;        // interface gets every bus event
     usbd_add_interface(usbd_cdc_acm_init_intf(&intf1));
     usbd_add_endpoint(&cdc_out_ep);
     usbd_add_endpoint(&cdc_in_ep);
@@ -200,6 +240,13 @@ void cdc_acm_init(cdc_acm_rx_buf_t rx_buf)
 }
 
 volatile uint8_t dtr_enable = 0;
+
+/* The host is gone (VCP_Reattach): no port is open and no send is in flight. */
+void cdc_acm_reset_session(void)
+{
+    dtr_enable = 0;
+    ep_tx_busy_flag = false;
+}
 
 void usbd_cdc_acm_set_dtr(uint8_t intf, bool dtr)
 {

@@ -29,7 +29,7 @@ extern uint8_t  gScanMixEditorCursor;
 extern uint32_t gScanMixEditorMask;
 
 #ifdef ENABLE_CW_MODULATOR
-extern bool gCwKeyInputCheckFailed;
+extern uint8_t gCwKeyInputCheckFailed;  // 0, or the CW_KeyCheck_t that refused the last key input
 extern bool gCwNoKeyerError;
 #endif
 
