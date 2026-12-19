@@ -264,11 +264,47 @@ static void FmcKeying(CW_Action_t action)
 }
 #endif
 
-// ---------------------------------------------------------------------------
-// CW_EndTxNow  –  end CW transmission immediately and return to monitor
-// ---------------------------------------------------------------------------
-void CW_EndTxNow(void)
+// Keep the amp biased and hold REG_48 at minimum while both RX setup
+// and monitor startup would otherwise change gain several times.
+static bool s_returningToRx;
+
+bool CW_ReturningToRx(void)
 {
+    return s_returningToRx;
+}
+
+// TIM2 runs at 1 kHz. Keep all BK4829 writes on the main loop, never
+// in an interrupt. Compute gain from elapsed time so a late poll skips
+// missed steps instead of stretching the rest of the ramp.
+enum { CW_RAMP_MS = 5, CW_SETTLE_MS = 2, CW_RX_GAIN = 15 };
+static enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP } s_ramp;
+static uint32_t s_rampStart;
+static uint8_t s_startGain;
+static uint8_t s_lastGain;
+
+static void SetRampGain(uint8_t gain)
+{
+    if (gain != s_lastGain) {
+        BK4819_SetAfDacGain(gain);
+        s_lastGain = gain;
+    }
+}
+
+static bool CanRamp(void)
+{
+    // Match RADIO_SelectVfos: only pure cross-band returns to the other
+    // VFO. Keep the common path for forced stops and any VFO change.
+    const bool returnsToMain = gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF ||
+                               gEeprom.DUAL_WATCH != DUAL_WATCH_OFF;
+    return returnsToMain &&
+        gRxVfo == gTxVfo && gTxVfo == &gEeprom.VfoInfo[gEeprom.TX_VFO] &&
+        gRxVfo->Modulation == MODULATION_CW;
+}
+
+static void EndTx(bool quietReturn)
+{
+    s_ramp = RAMP_IDLE;
+
 #ifdef ENABLE_FEAT_NR7Y_FMC
 	if (RADIO_IsFmc(gTxVfo->Modulation) && gCW_State != CW_INACTIVE)
 		FmcSilence();
@@ -276,12 +312,19 @@ void CW_EndTxNow(void)
 		FmcReset();
 #endif
 
-	// Call the common end-of-transmission (sends tail, resets TX regs). Its
-	// RADIO_SetupRegisters also puts RX's DAC gain back over the sidetone's.
-	// gCW_State is cleared after it, so keyed FMC skips the roger beep.
-	APP_EndTransmission();
+    if (quietReturn) {
+        s_returningToRx = true;
+        // We restore monitor below. APP_EndTransmission would also queue
+        // another VFO setup with the speaker already back on.
+        RADIO_SendEndOfTransmission();
+    } else {
+        // Call the common end-of-transmission (sends tail, resets TX regs). Its
+        // RADIO_SetupRegisters also puts RX's DAC gain back over the sidetone's.
+        APP_EndTransmission();
+    }
 
-    // Clear CW state when ending transmission entirely
+    // Clear CW state when ending transmission entirely. Only now, so keyed FMC
+    // skips the roger beep above.
     gCW_State = CW_INACTIVE;
 
 	// Go straight to FOREGROUND
@@ -295,8 +338,66 @@ void CW_EndTxNow(void)
 
 	RADIO_SetVfoState(VFO_STATE_NORMAL);  // only variables
     RADIO_SelectVfos();                   // only variables
-    if (gMonitor)
+    if (gMonitor) {
+        if (quietReturn) {
+            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+        }
         APP_StartListening(FUNCTION_MONITOR);
+    }
+    if (quietReturn) {
+        s_returningToRx = false;
+        s_rampStart = millis();
+        s_ramp = RAMP_UP;
+    }
+}
+
+static void UpdateRxReturn(void)
+{
+    if (gCW_State == CW_SUSPENDED) {
+        if (millis_since(gCW_SuspendCounter_1ms) < gEeprom.CW_HANG_10MS * 10u)
+            return;
+
+        const bool quiet = CanRamp();
+        if (quiet) {
+            if (s_ramp != RAMP_DOWN) {
+                s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+                s_lastGain = s_startGain;
+                s_rampStart = millis();
+                s_ramp = RAMP_DOWN;
+                return;
+            }
+            const uint32_t ms = millis_since(s_rampStart);
+            if (ms < CW_RAMP_MS) {
+                SetRampGain((s_startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
+                return;
+            }
+            SetRampGain(0);
+        }
+        gCW_SuspendCounter_1ms = 0;
+        gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
+        gPttIsPressed = false;
+        EndTx(quiet);
+    } else if (s_ramp == RAMP_UP) {
+        if (gCW_State != CW_INACTIVE || !CanRamp() || !gMonitor || s_local_sidetone_held) {
+            s_ramp = RAMP_IDLE;
+            return;
+        }
+        const uint32_t ms = millis_since(s_rampStart);
+        if (ms >= CW_SETTLE_MS + CW_RAMP_MS) {
+            SetRampGain(CW_RX_GAIN);
+            s_ramp = RAMP_IDLE;
+        } else if (ms > CW_SETTLE_MS) {
+            SetRampGain(CW_RX_GAIN * (ms - CW_SETTLE_MS) / CW_RAMP_MS);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CW_EndTxNow  –  end CW transmission immediately and return to monitor
+// ---------------------------------------------------------------------------
+void CW_EndTxNow(void)
+{
+    EndTx(false);
 }
 
 void CW_SetBreakIn(bool on)
@@ -313,6 +414,7 @@ void CW_SetBreakIn(bool on)
 
 void CW_OverlayEnter(void)
 {
+    s_ramp = RAMP_IDLE;
 	CW_StopPlayback();
 	if (gCW_State != CW_INACTIVE) {
 		gPttIsPressed = false;
@@ -356,6 +458,7 @@ void CW_AppUpdate(void)
 		{
 			LocalSidetoneRelease();
 		}
+        s_ramp = RAMP_IDLE;
         return;  // not in CW mode, nothing else to do
 	}
 
@@ -437,6 +540,13 @@ void CW_AppUpdate(void)
 	const bool rogerLit = fromPlayback && CW_PlaybackIsProperRoger()
 		&& (action == CW_ACTION_CARRIER_ON || action == CW_ACTION_CARRIER_HOLD_ON);
 
+    // A new element owns the DAC immediately. If TX is refused, finish
+    // restoring RX gain instead of leaving a partially faded monitor.
+    const bool interruptedRx = s_ramp == RAMP_UP && action == CW_ACTION_CARRIER_ON;
+    if (action == CW_ACTION_CARRIER_ON || action == CW_ACTION_CARRIER_HOLD_ON) {
+        s_ramp = RAMP_IDLE;
+    }
+
 	// ---- local-only sidetone path (no RF) ----
 	// Used when recording a macro, reading ADC, breakin disabled, code practice, or an error-beep dit
 	if (gCW_Recording || !gEeprom.CW_BREAKIN_ENABLE || cue
@@ -515,8 +625,11 @@ void CW_AppUpdate(void)
 				RADIO_PrepareTX();
 				// refused (TX DISABLE, BAT LOW, ...): nothing will clear PTT later, and
 				// a held PTT stops the VFO state from timing back to the frequency
-				if (gCW_State == CW_INACTIVE)
+				if (gCW_State == CW_INACTIVE) {
 					gPttIsPressed = false;
+					if (interruptedRx)
+						BK4819_SetAfDacGain(CW_RX_GAIN);
+				}
 			}
 			else if (gCW_State == CW_SUSPENDED) {
 				RADIO_CW_BeginResume();
@@ -605,16 +718,8 @@ void CW_AppUpdate(void)
 	}
 #endif
 
-	// ---- suspend timeout → end TX ----
-	if (gCW_State == CW_SUSPENDED)
-	{
-		if (millis_since(gCW_SuspendCounter_1ms) >= gEeprom.CW_HANG_10MS * 10u) {
-            gCW_SuspendCounter_1ms = 0;
-            gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
-            gPttIsPressed = false;
-			CW_EndTxNow();
-		}
-	}
+	// ---- CW suspend timeout → end TX, with the DAC gain ramps ----
+    UpdateRxReturn();
 }
 
 // Perform CW-derived 10ms timeslice work previously located in app.c

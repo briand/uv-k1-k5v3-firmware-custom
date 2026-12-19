@@ -882,7 +882,10 @@ void APP_StartListening(FUNCTION_Type_t function)
         gUpdateStatus    = true;
     }
 
-    BK4819_SetRxAudioGain();
+#ifdef ENABLE_CW_MODULATOR
+    if (!CW_ReturningToRx())
+#endif
+        BK4819_SetRxAudioGain();
 
 #ifdef ENABLE_VOICE
     if (gVoiceWriteIndex == 0)       // AM/FM RX mode will be set when the voice has finished

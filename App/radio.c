@@ -19,6 +19,7 @@
 
 #ifdef ENABLE_CW_MODULATOR
 #include "app/cwkeyer.h"
+#include "app/cwapp.h"
 #include "app/cwrit.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
@@ -999,7 +1000,10 @@ void RADIO_SetupRegisters(bool switchToForeground)
 
     // AF RX Gain and DAC
     //BK4819_WriteRegister(BK4819_REG_48, 0xB3A8);  // 1011 00 111010 1000
-    BK4819_SetRxAudioGain();
+#ifdef ENABLE_CW_MODULATOR
+    if (!CW_ReturningToRx())
+#endif
+        BK4819_SetRxAudioGain();
 
     uint16_t InterruptMask = BK4819_REG_3F_SQUELCH_FOUND | BK4819_REG_3F_SQUELCH_LOST;
 
@@ -1353,8 +1357,12 @@ void RADIO_SetModulation(ModulationMode_t modulation)
         BK4819_WriteRegister(BK4819_REG_28, rxGate ? (reg28 | (1u << 8)) : (reg28 & ~(1u << 8)));
     #endif
 
-    BK4819_SetRegValue(afDacGainRegSpec, 0xF);
-	BK4819_WriteRegister(
+#ifdef ENABLE_CW_MODULATOR
+    if (!CW_ReturningToRx())
+#endif
+        BK4819_SetRegValue(afDacGainRegSpec, 0xF);
+
+    BK4819_WriteRegister(
 		BK4819_REG_3D, (modulation == MODULATION_USB
 	#ifdef ENABLE_CW_MODULATOR
 		 || modulation == MODULATION_CW
