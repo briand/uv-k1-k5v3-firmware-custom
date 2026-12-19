@@ -40,7 +40,10 @@ void CW_UpdateWPM();
 // Set the BK4819 Tone1 tuning gain and AF DAC gain for the CWvol level (0=off, 1-15).
 // The DAC gain also scales RX audio, so RX needs its own back before it's heard again
 // (RADIO_SetModulation or RADIO_SetupRegisters).
-void CW_ApplySidetoneGain(void);
+void CW_SidetoneStart(uint16_t frequency);
+void CW_SidetoneRelease(void);
+void CW_SidetoneTick(uint32_t ms);
+void CW_SidetoneStop(void);
 
 // Reset keyer state, to transition modes like CPO safely
 void CW_KeyerResetRuntime(void);

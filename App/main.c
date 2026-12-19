@@ -46,6 +46,7 @@
 #include "app/dtmf.h"
 #ifdef ENABLE_CW_MODULATOR
 	#include "app/cwapp.h"
+    #include "driver/cw_timer.h"
 	#include "app/cwkeyer.h"
 #endif
 
@@ -129,6 +130,9 @@ void Main(void)
 #endif
 #if defined(ENABLE_CW_MODULATOR) || defined(ENABLE_LPTIM)
     millis_init();
+#endif
+#ifdef ENABLE_CW_MODULATOR
+    CW_TimerInit();
 #endif
 
     // Not implementing authentic device checks

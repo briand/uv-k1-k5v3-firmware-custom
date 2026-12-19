@@ -27,6 +27,9 @@
 #include "driver/gpio.h"
 #include "driver/system.h"
 #include "driver/systick.h"
+#ifdef ENABLE_CW_MODULATOR
+#include "driver/cw_timer.h"
+#endif
 
 #define PIN_CSN GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_9)
 #define PIN_SCL GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_8)
@@ -225,11 +228,14 @@ static uint16_t BK4819_ReadU16(void)
     return Value;
 }
 
-static uint16_t reg_30_cache = 0xFFFF;
+static volatile uint16_t reg_30_cache = 0xFFFF;
 static uint16_t reg_47_cache = 0xFFFF;
 
 uint16_t BK4819_ReadRegister(BK4819_REGISTER_t Register)
 {
+#ifdef ENABLE_CW_MODULATOR
+    const uint32_t irq = CW_TimerLock();
+#endif
     uint16_t Value;
 
     CS_Release();
@@ -250,10 +256,13 @@ uint16_t BK4819_ReadRegister(BK4819_REGISTER_t Register)
     else if (Register == BK4819_REG_47)
         reg_47_cache = Value;
 
+#ifdef ENABLE_CW_MODULATOR
+    CW_TimerUnlock(irq);
+#endif
     return Value;
 }
 
-void BK4819_WriteRegister(BK4819_REGISTER_t Register, uint16_t Data)
+static void WriteRegisterLocked(BK4819_REGISTER_t Register, uint16_t Data)
 {
     if (Register == BK4819_REG_30)
     {
@@ -284,6 +293,17 @@ void BK4819_WriteRegister(BK4819_REGISTER_t Register, uint16_t Data)
 
     SCL_Set();
     SDA_Set();
+}
+
+void BK4819_WriteRegister(BK4819_REGISTER_t Register, uint16_t Data)
+{
+#ifdef ENABLE_CW_MODULATOR
+    const uint32_t irq = CW_TimerLock();
+#endif
+    WriteRegisterLocked(Register, Data);
+#ifdef ENABLE_CW_MODULATOR
+    CW_TimerUnlock(irq);
+#endif
 }
 
 void BK4819_WriteU8(uint8_t Data)
@@ -1121,9 +1141,8 @@ void BK4819_Sleep(void)
     BK4819_WriteRegister(BK4819_REG_37, 0x1D00);
 }
 
-void BK4819_StopTxTone(void)
+void BK4819_StopCwCarrier(void)
 {
-	BK4819_SetScrambleFrequencyControlWord(0);
 	// Clear only TX_DSP relative to the current (TX-link) register state.
 	// AF_DAC must stay enabled (toggling it causes the BK4829 pop) 
     // and MIC_ADC must stay disabled (CW has no mic input).

@@ -21,6 +21,7 @@
 #include "app/cwkeyer.h"
 #include "app/cwapp.h"
 #include "app/cwrit.h"
+#include "driver/cw_timer.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     #include "app/app.h"
@@ -931,6 +932,8 @@ uint8_t RADIO_DefaultBandwidth(ModulationMode_t mod)
 void RADIO_SetupRegisters(bool switchToForeground)
 {
 #ifdef ENABLE_CW_MODULATOR
+    // Forced RX transitions must never leave a pending PA write.
+    RADIO_CW_StopPa();
     // For CW/SSB in monitor mode: keep the PA enabled to avoid the
     // speaker-amp enable pop.
     // For all other modes (or when speaker is already off): normal path.
@@ -1203,7 +1206,13 @@ static void RADIO_SetTxParametersEx(bool fm)
     SYSTEM_DelayMs(fm * 5);
 #endif
 
-    BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
+    uint8_t bias = gCurrentVfo->TXP_CalculatedSetting;
+#ifdef ENABLE_CW_MODULATOR
+    // The first element also passes through here, before RADIO_CW_BeginResume.
+    if (gCW_State == CW_TRANSMITTING && gCurrentVfo->Modulation == MODULATION_CW)
+        bias = 0;
+#endif
+    BK4819_SetupPowerAmplifier(bias, gCurrentVfo->pTX->Frequency);
 
 #ifdef ENABLE_CW_MODULATOR
 	SYSTEM_DelayMs(fm * (gTxVfo->Modulation == MODULATION_CW ? 1 : 10));
@@ -1566,6 +1575,14 @@ void RADIO_SendCssTail(void)
 
 void RADIO_SendEndOfTransmission(void)
 {
+#ifdef ENABLE_CW_MODULATOR
+    // Both the normal hang timeout and forced stops pass through here.
+    // Never wait for a falling edge on a guard trip.
+    RADIO_CW_StopPa();
+    CW_SidetoneStop();
+    if (gTxVfo->Modulation == MODULATION_CW)
+        BK4819_SetAF(BK4819_AF_BASEBAND2);
+#endif
     const BK4819_FilterBandwidth_t Bandwidth =
         RADIO_FilterFor(gCurrentVfo->Modulation, gCurrentVfo->CHANNEL_BANDWIDTH);
 
@@ -1601,19 +1618,67 @@ void RADIO_PrepareCssTX(void)
 
 #ifdef ENABLE_CW_MODULATOR
 
+// Bias control only: the PA's actual RF output need not be linear in bias.
+static volatile enum { PA_OFF, PA_RISE, PA_ON, PA_FALL } s_paPhase;
+static volatile uint32_t s_paFrequency;
+static volatile uint8_t s_paBias, s_paFrom, s_paTo;
+
+bool RADIO_CW_PaRamping(void)
+{
+    return s_paPhase == PA_RISE || s_paPhase == PA_FALL;
+}
+
+void RADIO_CW_StopPa(void)
+{
+    CW_TimerCancel(CW_TIMER_PA);
+    if (s_paPhase == PA_OFF)
+        return;
+    s_paPhase = PA_OFF;
+    s_paBias = 0;
+    BK4819_SetupPowerAmplifier(0, s_paFrequency);
+    BK4819_StopCwCarrier();
+}
+
+void RADIO_CW_PaTick(uint32_t ms)
+{
+    if (!RADIO_CW_PaRamping())
+        return;
+    if (gCurrentFunction != FUNCTION_TRANSMIT ||
+        gCW_State != (s_paPhase == PA_RISE ? CW_TRANSMITTING : CW_SUSPENDED)) {
+        RADIO_CW_StopPa();
+        return;
+    }
+
+    if (ms >= CW_EDGE_MS && s_paPhase == PA_FALL) {
+        RADIO_CW_StopPa();
+        return;
+    }
+    const uint8_t bias = CW_EdgeValue(s_paFrom, s_paTo, ms);
+    if (bias != s_paBias) {
+        BK4819_SetupPowerAmplifier(bias, s_paFrequency);
+        s_paBias = bias;
+    }
+    if (ms >= CW_EDGE_MS)
+        s_paPhase = PA_ON;
+}
+
 void RADIO_CW_BeginResume(void)
 {
+    CW_TimerCancel(CW_TIMER_PA);
 	gCW_State = CW_TRANSMITTING;
 
-	// Setup and begin CW transmission, either first time or resuming after suspend
-	BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
+	// A re-key during release starts at the last applied bias.
+	s_paFrequency = gCurrentVfo->pTX->Frequency;
+	s_paFrom = s_paBias;
+	s_paTo = gCurrentVfo->TXP_CalculatedSetting;
 
 	// Set local AF sidetone freq in Hz
-	BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
-	CW_ApplySidetoneGain();
+	CW_SidetoneStart(gEeprom.CW_TONE_FREQUENCY * 10);
 	
 	// Setup the Tx/Rx blocks for CW transmission
 	BK4819_EnableTXLink();
+	s_paPhase = PA_RISE;
+	CW_TimerStart(CW_TIMER_PA);
 	
 	BK4819_SetAF(BK4819_AF_ALAM);
 
@@ -1624,15 +1689,18 @@ void RADIO_CW_BeginResume(void)
 // Suspend CW transmission - "QSK" key up, be ready to start RF again quickly - don't actually exit TX mode
 void RADIO_CW_Suspend(void)
 {
+    CW_TimerCancel(CW_TIMER_PA);
 	gCW_State = CW_SUSPENDED;
 
-	// Set PA bias to 0
-	BK4819_SetupPowerAmplifier(0, 0);
-
-	BK4819_StopTxTone();
-
-	// by doing this right after dropping tone, we don't hear a pop when going to RX
-	BK4819_SetAF(BK4819_AF_BASEBAND2);
+	// Leave TX DSP active only for the falling edge, not the hang time.
+	s_paFrom = s_paBias;
+	s_paTo = 0;
+	s_paPhase = PA_FALL;
+	if (!s_paBias)
+		RADIO_CW_StopPa();
+	else
+		CW_TimerStart(CW_TIMER_PA);
+	CW_SidetoneRelease();
 	
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
