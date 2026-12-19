@@ -34,6 +34,9 @@
 #include "app/cwkeyer.h"
 #include "app/cwmacro.h"
 #endif
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+#include "app/cwsweep.h"
+#endif
 
 #ifdef ENABLE_CODE_PRACTICE
 
@@ -98,8 +101,27 @@ void CPO_Enter(void)
 	// alarm tone generator owns the audio path instead of the demodulator, so
 	// nothing off the air is audible, and a zero control word keeps it silent until
 	// the keyer speaks.
+#ifdef ENABLE_CW_MODULATOR
+	// From FM or AM the chip is still set up for that mode, and the alarm tone
+	// generator's output carries the RX audio chain's hiss with it there (filters,
+	// compander and the rest), even with the receiver off. Set the chip up exactly
+	// as for CW, as CW and USB already are when practice starts; with dual watch or
+	// cross band the RX VFO is another one, so it borrows CW for this call too.
+	// Called directly, not through a VFO reconfigure: that would end in
+	// ACTION_Monitor. The parking below then mutes everything it turned on.
+	{
+		const ModulationMode_t rx_modulation = gRxVfo->Modulation;
+		gRxVfo->Modulation = MODULATION_CW;
+		RADIO_SetupRegisters(false);
+		gRxVfo->Modulation = rx_modulation;
+	}
+#endif
 	BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
 	BK4819_WriteRegister(BK4819_REG_3F, 0x0000);        // Disable interrupts
+	// And take the receiver off the air altogether: practice is RF-muted, with no
+	// squelch to break. CPO_Exit's VFO reconfigure (RADIO_SetupRegisters) turns it
+	// back on.
+	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
 	BK4819_SetAF(BK4819_AF_ALAM);
 	BK4819_SetScrambleFrequencyControlWord(0);
 	AUDIO_AudioPathOn();
@@ -120,6 +142,10 @@ void CPO_Exit(void)
 	GPIO_ResetOutputPin(GPIO_PIN_FLASHLIGHT);
 #endif
 	CPO_Call_SetMode(CPO_CALL_MODE_OFF);
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	if (CW_Sweep_Active())
+		CW_Sweep_Toggle();  // stop it, and restore the CWvol sidetone
+#endif
 	gCW_CpoActive = false;
 	gRequestDisplayScreen = DISPLAY_MAIN;
 	gUpdateDisplay = true;
@@ -157,6 +183,9 @@ void CPO_Tick(void)
 	}
 
 	CPO_Call_Tick10ms();
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	CW_Sweep_Tick10ms();
+#endif
 
 	if (s_needs_redraw | gCW_TX_DisplayUpdated) {
 		s_needs_redraw = false;
@@ -230,6 +259,12 @@ void CPO_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 	case KEY_0:
 		CPO_Call_ToggleAutoSpacing();
 		break;
+
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	case KEY_9:  // sidetone calibration sweep, test builds only
+		CW_Sweep_Toggle();
+		break;
+#endif
 
 	default:
 		break;

@@ -99,7 +99,12 @@ typedef struct
     volatile uint32_t *write_pointer;
 } cdc_acm_rx_buf_t;
 
+#include <stdbool.h>
+
 void cdc_acm_init(cdc_acm_rx_buf_t rx_buf);
+void cdc_acm_reset_session(void);
+bool cdc_acm_host_active(void);
+uint8_t cdc_acm_bus_reset_count(void);
 void cdc_acm_data_send_with_dtr(const uint8_t *buf, uint32_t size);
 void cdc_acm_data_send_with_dtr_async(const uint8_t *buf, uint32_t size);
 

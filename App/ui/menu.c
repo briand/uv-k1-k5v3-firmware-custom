@@ -24,6 +24,7 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "../app/cwmacro.h"
 	#include "../app/cwhardware.h"
+	#include "../app/cwkeyer.h"
 #endif
 #include "../bitmaps.h"
 #include "../board.h"
@@ -579,7 +580,11 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 #ifdef ENABLE_CW_MODULATOR
 static const uint8_t CatCw[] = {
     MENU_CW_FREQ, MENU_CW_SIDETONE_LEVEL, MENU_CW_KEYER_MODE, MENU_CW_KEY_WPM,
-    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG, MENU_CW_DISPLAY, MENU_CW_MSG1,
+    MENU_CW_KEY_INPUT, MENU_CW_BKIN, MENU_CW_HANG,
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    MENU_FMC_HANG,
+#endif
+    MENU_CW_DISPLAY, MENU_CW_MSG1,
     MENU_CW_MSG2, MENU_CW_MSG3, MENU_CW_MSG4, MENU_CW_MSG_REPEAT, MENU_CW_ROGER_DITS,
     MENU_CW_ROGER_TYPE,
 };
@@ -649,7 +654,11 @@ static const uint8_t CatService[] = {
 #ifdef ENABLE_F_CAL_MENU
     MENU_F_CALI,
 #endif
-    MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET,
+    MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV,
+#ifdef ENABLE_CW_MODULATOR
+    MENU_CW_GND,
+#endif
+    MENU_RESET,
 };
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
@@ -1773,9 +1782,22 @@ void UI_DisplayMenu(void)
 			FW_ASSETS_STRCPY(String + 9, gSubMenu_OFF_ON, gSubMenuSelection);
 			break;
 
+		case MENU_CW_GND:
+			// ON: USB port ground is tied to radio ground, so the USB paddle
+			// pins are read as plain pulled-up inputs with no precharge
+			strcpy(String, "USB Gnd\n");
+			FW_ASSETS_STRCPY(String + 8, gSubMenu_OFF_ON, gSubMenuSelection);
+			break;
+
 		case MENU_CW_HANG:
 			sprintf(String, "Hang\n%d ms", gSubMenuSelection * 10);
 			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			sprintf(String, "FMC Hang\n%d ms", gSubMenuSelection * 10);
+			break;
+#endif
 
 		case MENU_CW_DISPLAY:
 			// how long the CW decode line stays up after keying stops
@@ -2128,7 +2150,8 @@ void UI_DisplayMenu(void)
 #ifdef ENABLE_CW_MODULATOR
 	if (UI_MENU_GetCurrentMenuId() == MENU_CW_KEY_INPUT && gCwKeyInputCheckFailed)
 	{	// display error when CW key validation fails
-		UI_PrintString("KEY ERR", menu_item_x1, menu_item_x2, 5, 8);
+		UI_PrintString(gCwKeyInputCheckFailed == CW_KEYCHECK_USB_HOST ? "USB CONN'D" : "KEY ERR",
+		               menu_item_x1, menu_item_x2, 5, 8);
 	}
 	
 	if ((UI_MENU_GetCurrentMenuId() >= MENU_CW_MSG1 && UI_MENU_GetCurrentMenuId() <= MENU_CW_MSG4) && gCwNoKeyerError)

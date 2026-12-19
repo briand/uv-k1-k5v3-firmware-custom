@@ -259,32 +259,38 @@ void Main(void)
     if(gF_LOCK)  // handkey mode at startup if in hidden menu tech mode
     {
     	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
+		gEeprom.CW_KEY_INPUT_MENU = 0;  // this boot only, never saved (gCW_KeyInputMenuSaved)
 		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
     }
-	// Check CW keyer inputs at startup - if stuck, fall back to handkey mode
-	else if (!CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT)) {
-		gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
-		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
+	// Check CW keyer inputs at startup - if stuck, or a USB host has the USB port
+	// a USB port mode wants, fall back to handkey mode
+	else {
+		// A host may still be enumerating the radio: give it the time, or the check
+		// would take the pins from under it and read its pull-downs as held paddles
+		if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT)
+			CW_WaitForUsbHost();
+		const CW_KeyCheck_t check = CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT);
+		if (check != CW_KEYCHECK_OK) {
+			gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
+			gEeprom.CW_KEY_INPUT_MENU = 0;  // this boot only, never saved (gCW_KeyInputMenuSaved)
+			CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
 
-		// Stuck keys detected - warn user and disable input mode
-		UI_DisplayReleasePaddle();
-		BACKLIGHT_TurnOn();
+			// Stuck keys or a USB host - tell the user and disable input mode
+			UI_DisplayReleasePaddle(check == CW_KEYCHECK_USB_HOST);
+			BACKLIGHT_TurnOn();
 		
-		for (int i = 0; i < 200; i++) {  // 200 iterations * 10ms = 2 seconds
-			// A button was pressed, stop showing the message
-			if (KEYBOARD_Poll() != KEY_INVALID) {
-				break;
+			for (int i = 0; i < 200; i++) {  // 200 iterations * 10ms = 2 seconds
+				// A button was pressed, stop showing the message
+				if (KEYBOARD_Poll() != KEY_INVALID) {
+					break;
+				}
+				boot_counter_10ms++;
+				SYSTEM_DelayMs(10);
 			}
-			boot_counter_10ms++;
-			SYSTEM_DelayMs(10);
+			gKeyReading0 = KEY_INVALID;
+			gKeyReading1 = KEY_INVALID;
+			gDebounceCounter = 0;
 		}
-		gKeyReading0 = KEY_INVALID;
-		gKeyReading1 = KEY_INVALID;
-		gDebounceCounter = 0;
 	}
 #endif
 
