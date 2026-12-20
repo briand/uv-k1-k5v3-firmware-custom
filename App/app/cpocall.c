@@ -204,7 +204,7 @@ static void Play(const char *text, uint8_t eff_wpm)
 	CW_StartTextPlayback(text, false, eff_wpm);
 }
 
-static bool Playing(void)
+bool CPO_Call_Playing(void)
 {
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	if (CWSYNTH_IsSending(CWSYNTH_STATION)) {
@@ -412,7 +412,7 @@ void CPO_Call_Tick10ms(void)
 
 	// Steps wait for the operator to stop keying and for playback to finish, so
 	// the drill never plays over them or scores the tail of a missed word
-	if (s.step == CPO_STEP_NONE || Playing() || !CW_KeyerIsIdle()) {
+	if (s.step == CPO_STEP_NONE || CPO_Call_Playing() || !CW_KeyerIsIdle()) {
 		return;
 	}
 	s.paused = true;

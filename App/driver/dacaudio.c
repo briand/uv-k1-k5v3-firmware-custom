@@ -33,7 +33,7 @@
 #define DAC_CHANNEL LL_DAC_CHANNEL_1
 #define DMA_CHANNEL LL_DMA_CHANNEL_3
 
-static uint16_t s_buf[DACAUDIO_HALF_LEN * 2];
+static uint16_t *s_buf;                       // the caller's, two halves
 static DACAUDIO_Fill_t s_fill;
 static bool s_running = false;
 static bool s_inited = false;
@@ -71,7 +71,6 @@ static void Init(void)
 		| LL_DMA_PDATAALIGN_HALFWORD
 		| LL_DMA_MDATAALIGN_HALFWORD
 		| LL_DMA_PRIORITY_HIGH);
-	LL_DMA_SetMemoryAddress(DMA1, DMA_CHANNEL, (uint32_t)s_buf);
 	LL_DMA_SetPeriphAddress(DMA1, DMA_CHANNEL,
 		LL_DAC_DMA_GetRegAddr(DAC1, DAC_CHANNEL, LL_DAC_DMA_REG_DATA_12BITS_RIGHT_ALIGNED));
 	LL_DMA_EnableIT_HT(DMA1, DMA_CHANNEL);
@@ -82,7 +81,7 @@ static void Init(void)
 	NVIC_EnableIRQ(DMA1_Channel2_3_IRQn);
 }
 
-void DACAUDIO_Start(DACAUDIO_Fill_t fill, uint32_t rate_hz)
+void DACAUDIO_Start(DACAUDIO_Fill_t fill, uint16_t buf[DACAUDIO_HALF_LEN * 2], uint32_t rate_hz)
 {
 	if (s_running) {
 		return;
@@ -94,17 +93,19 @@ void DACAUDIO_Start(DACAUDIO_Fill_t fill, uint32_t rate_hz)
 	LL_TIM_SetAutoReload(TIMx, SystemCoreClock / 4 / rate_hz - 1);
 
 	s_fill = fill;
-	fill(s_buf, 0);
-	fill(s_buf + DACAUDIO_HALF_LEN, DACAUDIO_HALF_LEN);
+	s_buf = buf;
+	fill(buf, 0);
+	fill(buf + DACAUDIO_HALF_LEN, DACAUDIO_HALF_LEN);
 	s_next_time = 2 * DACAUDIO_HALF_LEN;
 
 	// The output turns on at the first sample rather than wherever it last stopped
-	LL_DAC_ConvertData12RightAligned(DAC1, DAC_CHANNEL, s_buf[0]);
+	LL_DAC_ConvertData12RightAligned(DAC1, DAC_CHANNEL, buf[0]);
 	LL_DAC_Enable(DAC1, DAC_CHANNEL);
 	LL_DAC_EnableTrigger(DAC1, DAC_CHANNEL);
 	SYSTICK_DelayUs(15);   // DAC wake-up
 
 	LL_DMA_DisableChannel(DMA1, DMA_CHANNEL);
+	LL_DMA_SetMemoryAddress(DMA1, DMA_CHANNEL, (uint32_t)buf);
 	LL_DMA_SetDataLength(DMA1, DMA_CHANNEL, DACAUDIO_HALF_LEN * 2);
 	LL_DMA_ClearFlag_GI3(DMA1);
 	LL_DMA_EnableChannel(DMA1, DMA_CHANNEL);

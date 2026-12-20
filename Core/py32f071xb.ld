@@ -220,6 +220,15 @@ SECTIONS
       . = ALIGN(4);
       __mb_workspace_end = .;
     }
+
+    /* Code practice's state (app/cpowork.h), over the sector cache it borrows
+       while it runs. Storage only, like the workspace. */
+    .cpo_workspace
+    {
+      . = ALIGN(4);
+      *(.bss.cpo_workspace*)
+      . = ALIGN(4);
+    }
   } >RAM
 
   __mb_ramfunc_load_start = LOADADDR(.mb_ramfunc);
@@ -236,6 +245,8 @@ SECTIONS
   ASSERT((__mb_ramfunc_size == 0) ||
          (LOADADDR(.mb_ramfunc) != ADDR(.mb_ramfunc)),
          "Multiboot RAM stub load and execution addresses must differ")
+  ASSERT(SIZEOF(.cpo_workspace) <= __mb_workspace_size,
+         "Code practice state does not fit in the PY25Q16 sector cache it borrows")
   ASSERT((LOADADDR(.mb_ramfunc) + SIZEOF(.mb_ramfunc)) <=
          (ORIGIN(FLASH) + LENGTH(FLASH)),
          "FLASH overflowed by multiboot RAM-stub load image")

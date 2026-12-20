@@ -60,6 +60,13 @@
 
 #define CPO_QSO_LINE_SIZE 19   // a full small-font line plus NUL
 
+// Practice's workspace, freshly zeroed, is the drill's to set up, whether it's in use
+// or not
+void CPO_Qso_WorkTaken(void);
+
+// Nobody on frequency and nothing under way: a fresh workspace would lose nothing
+bool CPO_Qso_IsQuiet(void);
+
 // The drill selected and left; entry waits for a CQ
 void CPO_Qso_Enter(void);
 void CPO_Qso_Exit(void);

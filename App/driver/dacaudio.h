@@ -34,8 +34,9 @@
 // counts samples from the start and is the time of buf[0].
 typedef void (*DACAUDIO_Fill_t)(uint16_t *buf, uint32_t time);
 
-// Fills both halves, then starts the timer; a no-op while already running
-void DACAUDIO_Start(DACAUDIO_Fill_t fill, uint32_t rate_hz);
+// Fills both halves of buf, the caller's until the stop, then starts the timer; a no-op
+// while already running
+void DACAUDIO_Start(DACAUDIO_Fill_t fill, uint16_t buf[DACAUDIO_HALF_LEN * 2], uint32_t rate_hz);
 
 // Stops the timer and DMA and turns the DAC off
 void DACAUDIO_Stop(void);

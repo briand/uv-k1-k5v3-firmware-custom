@@ -26,11 +26,16 @@
 #endif
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 #include "app/cwsynth.h"
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+#include "app/rxtx_log.h"
+#endif
 #endif
 #include "external/printf/printf.h"
 #include "audio.h"
 #include "driver/backlight.h"
 #include "driver/bk4819.h"
+#include "driver/py25q16.h"
+#include "driver/system.h"
 #include "functions.h"
 #include "misc.h"
 #include "radio.h"
@@ -69,6 +74,9 @@ typedef enum {
 	POPUP_LIGHT,        // *
 } CPO_PopupKind_t;
 
+// The quiet before a save, which holds up the main loop, keying and all, while the
+// flash erases and programs: around half a second
+#define SAVE_QUIET_10MS 100
 
 // Practice's state, in one struct so the code reaches it all off one address
 static struct {
@@ -90,6 +98,8 @@ static struct {
 	uint8_t row;            // its row, kept from one opening to the next
 	uint8_t edit_from;      // the row's value when the edit began, for EXIT
 	uint16_t menu_10ms;     // idle time left
+	bool changed;           // a row has been set since the last save
+	uint8_t quiet_10ms;     // how long a save could have gone ahead
 } s;
 
 static bool QsoDrill(void)
@@ -306,6 +316,7 @@ static uint8_t RowGet(uint8_t row)
 
 static void RowSet(uint8_t row, uint8_t value)
 {
+	s.changed = true;
 	switch (row) {
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	case ROW_NOISE:
@@ -558,6 +569,69 @@ bool CPO_GetPopup(CPO_Popup_t *popup)
 	return true;
 }
 
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+// The workspace, zeroed, with the synthesizer stopped: see cpowork.h. The log goes
+// first, as it does for an overlay app: it writes out what it has open, through the cache.
+static void TakeWork(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+	RXTX_LOG_Suspend();
+#endif
+	PY25Q16_LendCache(true);   // zeroed
+#ifdef ENABLE_FEAT_NR7Y_CPO_QSO
+	CPO_Qso_WorkTaken();
+#endif
+}
+
+static void GiveWork(void)
+{
+	PY25Q16_LendCache(false);
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+	RXTX_LOG_Resume();
+#endif
+}
+#endif
+
+// Saves a change from the menu without leaving practice. The save needs the sector
+// cache back, so the tones ramp down for it and start afresh.
+static void Save(void)
+{
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	CWSYNTH_Stop();
+	while (CWSYNTH_IsRunning()) {
+		SYSTEM_DelayMs(1);
+		CWSYNTH_Tick10ms();
+	}
+	s.synth = false;
+	s.tx_down = false;
+	GiveWork();
+#endif
+	SETTINGS_SaveSettings();
+	memcpy(s_entry_settings, gEeprom.CW_SETTINGS, sizeof(s_entry_settings));
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	TakeWork();
+	UpdateSynth();
+#endif
+}
+
+// Once the menu has closed on a change and all is quiet. A QSO is let finish first;
+// CPO_Exit saves whatever is still waiting.
+static void SaveWhenQuiet(void)
+{
+	if (!s.changed || s.menu || !CW_KeyerIsIdle() || CPO_Call_Playing()
+#ifdef ENABLE_FEAT_NR7Y_CPO_QSO
+		|| (QsoDrill() && !CPO_Qso_IsQuiet())
+#endif
+	) {
+		s.quiet_10ms = 0;
+	} else if (++s.quiet_10ms >= SAVE_QUIET_10MS) {
+		s.changed = false;
+		if (memcmp(s_entry_settings, gEeprom.CW_SETTINGS, sizeof(s_entry_settings))) {
+			Save();
+		}
+	}
+}
+
 void CPO_Enter(void)
 {
 	if (gCW_CpoActive) {
@@ -638,11 +712,7 @@ void CPO_Enter(void)
 	s.menu_edit = false;
 	s.row = 0;
 	s.popup = POPUP_NONE;
-#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
-	if (gEeprom.CW_PRACTICE_NOISE) {
-		NoiseStart();
-	}
-#endif
+	s.changed = false;
 }
 
 void CPO_Exit(void)
@@ -672,6 +742,7 @@ void CPO_Exit(void)
 	s.noise = false;
 	s.synth = false;
 	CWSYNTH_StopNow();
+	GiveWork();
 #endif
 	gCW_CpoActive = false;
 	gRequestDisplayScreen = DISPLAY_MAIN;
@@ -707,6 +778,17 @@ void CPO_Tick(void)
 		gBacklightCountdown_500ms = 2;
 	}
 
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	// On the first tick, not in CPO_Enter: the key that opened practice may still have
+	// a save of its own to make after that returns
+	if (!PY25Q16_CacheLent()) {
+		TakeWork();
+		if (gEeprom.CW_PRACTICE_NOISE) {
+			NoiseStart();
+		}
+	}
+#endif
+
 	CPO_Call_Tick10ms();
 #ifdef ENABLE_FEAT_NR7Y_CPO_QSO
 	if (QsoDrill()) {
@@ -735,6 +817,7 @@ void CPO_Tick(void)
 	if (s.menu && --s.menu_10ms == 0) {
 		CloseMenu();   // keeping an edit, which has already applied
 	}
+	SaveWhenQuiet();
 #ifdef ENABLE_CW_SIDETONE_SWEEP
 	CW_Sweep_Tick10ms();
 #endif

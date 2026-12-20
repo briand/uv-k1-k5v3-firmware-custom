@@ -1099,7 +1099,7 @@ void SETTINGS_SaveVfoIndices(void)
 
 void SETTINGS_SaveVfoIndicesFlush(void)
 {
-    if (gScheduleVfoSave) {
+    if (gScheduleVfoSave && !PY25Q16_CacheLent()) {   // kept for when the cache is back
         gScheduleVfoSave = false;
         
         if (gVfoStateChanged) {

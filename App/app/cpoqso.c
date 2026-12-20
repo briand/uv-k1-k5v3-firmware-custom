@@ -21,6 +21,7 @@
 #include "app/cpo.h"
 #include "app/cpocall.h"
 #include "app/cpoqso.h"
+#include "app/cpowork.h"
 #include "app/cwkeyer.h"
 #include "app/cwmacro.h"
 #include "app/cwsynth.h"
@@ -259,8 +260,15 @@ typedef struct {
 	bool lid;                // it calls over whoever you come back to
 } CPO_QsoStation_t;
 
-// The drill's state. One struct, with the bytes first, so the code reaches all of it off
-// one address, in short instructions.
+// What outlives the workspace, through a save and from one visit to the next
+static struct {
+	uint8_t activity;
+	uint8_t rate;
+	char my[CALL_SIZE];        // your call, from your last CQ
+} kept;
+
+// The rest of the drill's state, in practice's workspace: see cpowork.h. One struct, with
+// the bytes first, so the code reaches all of it off one address, in short instructions.
 static struct {
 	CPO_QsoState_t state;
 	CPO_QsoState_t after;      // the state once the station has done sending
@@ -271,9 +279,7 @@ static struct {
 	bool brief;                // you answered without name or QTH: it keeps to RST and state
 	bool cut;                  // it sends its report in cut numbers
 	uint8_t missed;            // the callers that were sending over your over
-	uint8_t activity;
 	uint8_t quiet_10ms;
-	uint8_t rate;
 	uint8_t rate_10ms;
 	uint8_t over_len;
 	bool over_heard;           // the over has been acted on; more keying adds to it
@@ -294,7 +300,6 @@ static struct {
 	char end[3];               // how you ended your over: K, KN, BK or nothing
 	char greet[3];
 	char rst[4];               // its report to you
-	char my[CALL_SIZE];        // yours, from your last CQ
 	char name[NAME_SIZE];      // the worked station's
 	char qth[QTH_SIZE];
 	char op[NAME_SIZE];        // your name, if you sent it
@@ -304,7 +309,7 @@ static struct {
 	char say[SAY_SIZE];
 	const char *tok[TOKENS_MAX];
 	CPO_QsoStation_t pile[PILE_MAX];   // on station i + 1's synthesizer voice
-} s;
+} s CPO_WORKSPACE;
 
 #define VOICE(st) (CWSYNTH_STATION + (st)->slot)
 #define BIT(st)   (1u << (st)->slot)
@@ -544,7 +549,7 @@ static void SayChat(void)
 // Your call DE its call
 static void SayCalls(void)
 {
-	Say(s.my);
+	Say(kept.my);
 	Say("DE");
 	Say(s.st->call);
 }
@@ -821,7 +826,7 @@ static void Parse(CPO_QsoOver_t *o)
 				said |= SAID_CUT;
 			}
 		} else if (call) {
-			if (!Is(t, s.my) && !o->other) {
+			if (!Is(t, kept.my) && !o->other) {
 				o->other = t;
 			}
 		} else if (said & SAID_73) {
@@ -832,7 +837,7 @@ static void Parse(CPO_QsoOver_t *o)
 			char joined[CALL_SIZE];
 			const char *c = (words == 1) ? (call && !rst ? t : NULL) : Join(i, words, joined);
 			for (uint8_t k = 0; c && k < PILE_MAX; k++) {
-				const uint8_t d = (s.pile[k].on && !Is(c, s.my)) ? Distance(c, s.pile[k].call) : 0xFF;
+				const uint8_t d = (s.pile[k].on && !Is(c, kept.my)) ? Distance(c, s.pile[k].call) : 0xFF;
 				if (d < o->best[k]) {
 					o->best[k] = d;
 				}
@@ -906,7 +911,7 @@ static const CPO_QsoDifficulty_t *Difficulty(void)
 
 static void Busier(uint8_t points)
 {
-	s.activity = (s.activity + points < 100) ? s.activity + points : 100;
+	kept.activity = (kept.activity + points < 100) ? kept.activity + points : 100;
 }
 
 static unsigned PileCount(void)
@@ -938,7 +943,7 @@ static bool Wait(CPO_QsoStation_t *st)
 
 static bool CallTaken(const CPO_QsoStation_t *st)
 {
-	if (Is(st->call, s.my)) {
+	if (Is(st->call, kept.my)) {
 		return true;
 	}
 	for (const CPO_QsoStation_t *o = s.pile; o < s.pile + PILE_MAX; o++) {
@@ -1032,7 +1037,7 @@ static void Arrive(void)
 // from a standing start, up to the pile-up size as you work them quickly
 static void Fill(void)
 {
-	unsigned want = 1 + s.rate / RATE_QSO + Chance(BONUS_PCT);
+	unsigned want = 1 + kept.rate / RATE_QSO + Chance(BONUS_PCT);
 
 	if (want > gEeprom.CW_QSO_PILE) {
 		want = gEeprom.CW_QSO_PILE;
@@ -1136,12 +1141,12 @@ static void Done(bool logged, CPO_QsoNotice_t notice)
 
 	if (logged) {
 		Busier(ACTIVITY_QSO);
-		s.rate = (s.rate + RATE_QSO < RATE_MAX) ? s.rate + RATE_QSO : RATE_MAX;
-		if (PileCount() || Chance(Difficulty()->tail_pct * (s.quick ? 2u : 1u) + s.rate / 4u)) {
+		kept.rate = (kept.rate + RATE_QSO < RATE_MAX) ? kept.rate + RATE_QSO : RATE_MAX;
+		if (PileCount() || Chance(Difficulty()->tail_pct * (s.quick ? 2u : 1u) + kept.rate / 4u)) {
 			Fill();
 		}
 	} else {
-		s.rate -= (s.rate < RATE_QSO / 2) ? s.rate : RATE_QSO / 2;
+		kept.rate -= (kept.rate < RATE_QSO / 2) ? kept.rate : RATE_QSO / 2;
 	}
 	s.tail_10ms = Pause(TAIL_MIN_10MS, TAIL_SPAN_10MS);
 	s.wait_10ms = 0;
@@ -1208,11 +1213,11 @@ static void HearCq(const CPO_QsoOver_t *o)
 	const char *mine = o->de ? o->de : o->other;
 
 	Abandon();
-	if (mine && !Is(mine, s.my)) {
-		strcpy(s.my, mine);
+	if (mine && !Is(mine, kept.my)) {
+		strcpy(kept.my, mine);
 		Notice(NOTICE_OP);
 	}
-	if (!s.my[0]) {
+	if (!kept.my[0]) {
 		Notice(NOTICE_NO_CALL);
 		s.state = QSO_IDLE;
 		return;
@@ -1222,7 +1227,7 @@ static void HearCq(const CPO_QsoOver_t *o)
 	// it's dead); how many is down to your rate
 	s.quick = (o->said & (SAID_SPECIAL | SAID_FD)) != 0;
 	Busier(ACTIVITY_CQ);
-	if (PileCount() || Chance(30u + s.activity * 7u / 10u)) {
+	if (PileCount() || Chance(30u + kept.activity * 7u / 10u)) {
 		Fill();
 	}
 	Round(PILE_ALL, s.quick ? 1 : 0, false);
@@ -1443,16 +1448,25 @@ static void Reset(void)
 	gUpdateDisplay = true;
 }
 
-void CPO_Qso_Enter(void)
+void CPO_Qso_WorkTaken(void)
 {
 	for (uint8_t i = 0; i < PILE_MAX; i++) {
 		s.pile[i].slot = i;
 	}
+}
+
+bool CPO_Qso_IsQuiet(void)
+{
+	return !s.over_len && !s.notice_10ms && !PileCount();
+}
+
+void CPO_Qso_Enter(void)
+{
 	gCW_CpoQsoLogged = 0;
 	gCW_CpoQsoFailed = 0;
 	s.notice_10ms = 0;
-	s.activity = ACTIVITY_START;
-	s.rate = 0;
+	kept.activity = ACTIVITY_START;
+	kept.rate = 0;
 	Reset();
 }
 
@@ -1567,12 +1581,12 @@ void CPO_Qso_Tick10ms(void)
 	// through your QSO with another lose patience
 	if (++s.rate_10ms >= 100) {
 		s.rate_10ms = 0;
-		s.rate -= (s.rate + RATE_QSO - 1) / RATE_QSO;
+		kept.rate -= (kept.rate + RATE_QSO - 1) / RATE_QSO;
 	}
 	if (idle && !busy && !s.over_len && !s.reply_due) {
 		if (++s.quiet_10ms >= QUIET_10MS) {
 			s.quiet_10ms = 0;
-			s.activity -= (s.activity > 0);
+			kept.activity -= (kept.activity > 0);
 		}
 	} else {
 		s.quiet_10ms = 0;
@@ -1665,7 +1679,7 @@ void CPO_Qso_Tick10ms(void)
 bool CPO_Qso_GetHint(char out[CPO_QSO_LINE_SIZE])
 {
 	// Only how to start: the rest goes by ear, as on the air
-	if (s.my[0]) {
+	if (kept.my[0]) {
 		return false;
 	}
 	FW_ASSETS_STRCPY(out, NOTICES, NOTICE_HINT);
@@ -1679,6 +1693,6 @@ bool CPO_Qso_GetNotice(char out[CPO_QSO_LINE_SIZE])
 	}
 	char text[CPO_QSO_LINE_SIZE];
 	FW_ASSETS_STRCPY(text, NOTICES, s.notice);
-	sprintf_(out, text, (s.notice == NOTICE_OP) ? s.my : s.logged);
+	sprintf_(out, text, (s.notice == NOTICE_OP) ? kept.my : s.logged);
 	return true;
 }

@@ -18,6 +18,7 @@
 
 #include <string.h>
 
+#include "app/cpowork.h"
 #include "app/cwmacro.h"
 #include "app/cwsynth.h"
 #include "driver/dacaudio.h"
@@ -47,10 +48,6 @@ static const int16_t SINE[64] FW_ASSET = {
 	-2047, -2037, -2008, -1959, -1891, -1805, -1702, -1582,
 	-1447, -1299, -1137,  -965,  -783,  -594,  -399,  -201,
 };
-
-// SINE copied to RAM at start: the fill can't read the firmware assets, and the RAM
-// loop's table reads skip flash wait states
-static int16_t s_sine_ram[64];
 
 // How each fist times dits, dahs, the gaps between elements and the gaps between
 // characters and words: a per cent of the ideal length, and how far it wanders either
@@ -116,7 +113,7 @@ typedef struct {
 	uint32_t chirp_inc;            // the phase step its chirp starts off by
 } CWSYNTH_Voice_t;
 
-// The synthesizer's state, in one struct so the code reaches it all off one address
+// The synthesizer's state, in practice's workspace: see cpowork.h
 static struct {
 	volatile bool stopping;
 
@@ -131,7 +128,11 @@ static struct {
 
 	CWSYNTH_Voice_t voices[CWSYNTH_VOICES];
 	int32_t acc[DACAUDIO_HALF_LEN];    // the voices' sum for one fill, before scaling
-} s;
+	// SINE copied to RAM at start: the fill can't read the firmware assets, and the RAM
+	// loop's table reads skip flash wait states
+	int16_t sine[64];
+	uint16_t out[DACAUDIO_HALF_LEN * 2];   // what the DAC plays from
+} s CPO_WORKSPACE;
 
 // A voice at a steady level: the loop the CPU budget rests on. It sits in a .data
 // section, which startup copies to RAM with the rest of .data, so its fetches skip
@@ -141,7 +142,7 @@ static struct {
 __attribute__((section(".data.cwsynth_held"), noinline, long_call, optimize("O2")))
 static void Held(int32_t *acc, uint32_t count, uint32_t *phase, uint32_t inc, int32_t gain)
 {
-	const int16_t *const table = s_sine_ram;
+	const int16_t *const table = s.sine;
 	uint32_t ph = *phase;
 
 	do {
@@ -347,14 +348,14 @@ void CWSYNTH_Start(void)
 	if (DACAUDIO_IsRunning()) {
 		return;
 	}
-	FW_ASSETS_COPY(s_sine_ram, SINE);
+	FW_ASSETS_COPY(s.sine, SINE);
 	memset(s.voices, 0, sizeof(s.voices));
 	s.bias = 0;
 	s.tx_keyed = false;
 	s.rx_open_at = 0;
 	s.rendered = 0;
 	s.rx_level = RX_FULL;
-	DACAUDIO_Start(Fill, RATE_HZ);
+	DACAUDIO_Start(Fill, s.out, RATE_HZ);
 }
 
 void CWSYNTH_Stop(void)

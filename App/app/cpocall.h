@@ -72,6 +72,9 @@ void CPO_Call_Restart(void);
 // True in the callsign drills, send and copy
 bool CPO_Call_IsDrill(void);
 
+// A call is being sent, or the keyer is playing something back
+bool CPO_Call_Playing(void);
+
 // True in the modes that play the callsign for the operator to copy
 bool CPO_Call_IsCopyMode(void);
 
