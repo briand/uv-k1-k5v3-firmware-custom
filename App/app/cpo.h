@@ -71,13 +71,13 @@ bool CPO_GetMenu(CPO_Menu_t *menu);   // false while it's closed
 // and in the QSO drill, whose station plays there
 bool CPO_SynthOn(void);
 
-// A station at full strength: as loud as the sidetone at its level
+// A station at full strength, following the sidetone level
 uint16_t CPO_StationGain(void);
 
-// The sidetone on the DAC, keyed from the local sidetone path; cue is the error dit,
-// at its own pitch. Your sending breaks in like a transceiver: the stations and the
-// band noise drop out while you key and come back after the CW hang time. The cue is
-// local and breaks nothing in.
+// The local sidetone has gone on or off. It plays on the BK4819's tone generator, which
+// takes AF from the band noise. Your sending breaks in like a transceiver: the stations
+// and the noise drop out while you key and come back after the CW hang time. A cue, the
+// error dit, is local: it only takes the noise's place while it sounds.
 void CPO_Sidetone(bool down, bool cue);
 #endif
 

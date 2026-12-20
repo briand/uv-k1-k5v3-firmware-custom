@@ -25,6 +25,7 @@
 #include "app/cpoqso.h"
 #endif
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+#include "app/cwapp.h"
 #include "app/cwsynth.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
 #include "app/rxtx_log.h"
@@ -114,20 +115,12 @@ static bool QsoDrill(void)
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 // Sidetone level to DAC gain, out of 4096: as loud as the BK4819's sidetone at the
 // same level up to where the DAC tops out at its full scale, just under level 9 on a
-// UV-K1, and full scale above that. Full scale is fine for the sidetone alone: break-in
-// silences the stations while it sounds.
+// UV-K1, and full scale above that. Only the stations play on the DAC; the sidetone is
+// the BK4819's own. Matched to an older sidetone curve: to be measured again.
 static const uint16_t SIDETONE_DAC_GAIN[CW_SIDETONE_LEVEL_MAX + 1] = {
 	0, 16, 32, 65, 130, 258, 516, 1029, 2053,
 	4096, 4096, 4096, 4096, 4096, 4096, 4096,
 };
-
-
-
-
-static uint16_t SidetoneDacGain(void)
-{
-	return SIDETONE_DAC_GAIN[gEeprom.CW_SIDETONE_LEVEL];
-}
 
 // The drill's station follows the sidetone pitch and level, which the CW menu sets
 static void SetStationVoice(void)
@@ -136,7 +129,7 @@ static void SetStationVoice(void)
 }
 
 // Tones go on the DAC under band noise, and always in the QSO drill, whose station
-// can only be heard there; the sidetone joins it so the two balance
+// can only be heard there. The sidetone stays on the BK4819, as everywhere else.
 static void UpdateSynth(void)
 {
 	const bool want = s.noise || QsoDrill();
@@ -169,6 +162,7 @@ static void NoiseStop(void)
 {
 	s.noise = false;
 	s.noise_muted = false;
+	CW_RampStop();
 	UpdateSynth();
 	// Practice's quiet state, as CPO_Enter leaves it
 	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
@@ -194,27 +188,23 @@ bool CPO_SynthOn(void)
 uint16_t CPO_StationGain(void)
 {
 	// stations keep headroom: several can sound at once
-	const uint16_t gain = SidetoneDacGain();
+	const uint16_t gain = SIDETONE_DAC_GAIN[gEeprom.CW_SIDETONE_LEVEL];
 	return (gain < CWSYNTH_GAIN_MAX) ? gain : CWSYNTH_GAIN_MAX;
 }
 
 void CPO_Sidetone(bool down, bool cue)
 {
+	if (!s.synth) {
+		return;
+	}
 	if (down) {
-		CWSYNTH_SetVoice(CWSYNTH_SIDETONE, cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10,
-			SidetoneDacGain());
 		s.tx_transmit = !cue;
-		// Your sending drops the band noise at once, under the sidetone's start, by its
-		// AF DAC gain to the bottom, some 30 dB down. The BK4819 stays on receive audio:
-		// leaving its tone generator clicks, and its mute pulls the DAC's sidetone down
-		// with it. The tick puts the noise back once the hang time has run out.
-		if (!cue && s.noise && !s.noise_muted) {
-			s.noise_muted = true;
-			BK4819_SetAfDacGain(0);
-		}
+		// The caller puts AF on the tone generator; the tick ramps the noise back in
+		s.noise_muted = s.noise;
 	}
 	s.tx_down = down;
-	// The error dit is local, not sent: it breaks nothing in
+	// The synthesizer's sidetone voice is silent (its gain stays 0): keying it is what
+	// drops the stations out. A cue is not sent, so it doesn't.
 	CWSYNTH_Key(CWSYNTH_SIDETONE, down, s.tx_transmit);
 }
 
@@ -651,6 +641,9 @@ void CPO_Enter(void)
 	// Set this before touching the radio: CheckRadioInterrupts bails out on it, so
 	// squelch and RX events stop being serviced from here on.
 	gCW_CpoActive = true;
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	CW_RampStop();
+#endif
 	CW_KeyerReconfigure(true);
 
 	s.needs_redraw = true;
@@ -741,6 +734,7 @@ void CPO_Exit(void)
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	s.noise = false;
 	s.synth = false;
+	CW_RampStop();
 	CWSYNTH_StopNow();
 	GiveWork();
 #endif
@@ -807,7 +801,7 @@ void CPO_Tick(void)
 		CWSYNTH_SetHang(gEeprom.CW_HANG_10MS * 10u);
 		if (s.noise_muted && !s.tx_down && !CWSYNTH_Transmitting()) {
 			s.noise_muted = false;
-			BK4819_SetAfDacGain(gEeprom.CW_PRACTICE_NOISE_LEVEL);
+			CW_RampToNoise(gEeprom.CW_PRACTICE_NOISE_LEVEL);
 		}
 	}
 #endif
