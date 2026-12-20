@@ -44,6 +44,9 @@
 #include "app/cwmacro.h"
 #include "app/cwpopup.h"
 #endif
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+#include "app/cwsweep.h"
+#endif
 
 #ifdef ENABLE_CODE_PRACTICE
 
@@ -139,10 +142,11 @@ static void UpdateSynth(void)
 
 static void NoiseStart(void)
 {
-	// The receiver back on AF on the VFO's frequency, through the CW filter. The
-	// squelch stays open: practice doesn't service the BK4819's interrupts.
+	// The receiver back on the air and on AF, on the VFO's frequency and through the
+	// CW filter, both as CPO_Enter's chip setup left them. The squelch stays open:
+	// practice doesn't service the BK4819's interrupts.
+	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, true);
 	RADIO_SetModulation(MODULATION_CW);
-	BK4819_SetFilterBandwidth(RADIO_ResolveFilter(gTxVfo), true);
 	BK4819_SetAfDacGain(gEeprom.CW_PRACTICE_NOISE_LEVEL);
 	s_noise = true;
 	s_noise_muted = false;
@@ -155,6 +159,7 @@ static void NoiseStop(void)
 	s_noise_muted = false;
 	UpdateSynth();
 	// Practice's quiet state, as CPO_Enter leaves it
+	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
 	BK4819_SetAF(BK4819_AF_ALAM);
 	BK4819_SetScrambleFrequencyControlWord(0);
 }
@@ -580,6 +585,7 @@ void CPO_Enter(void)
 	s_needs_redraw = true;
 	gRequestDisplayScreen = DISPLAY_CPO;
 	gUpdateDisplay = true;
+	gUpdateStatus = true;   // drop the BK indicator and RX timer from the status bar
 	s_entry_settings = PracticeSettings();
 #ifdef ENABLE_FLASHLIGHT
 	gCW_FlashlightSending = s_flashlight_sending;
@@ -604,8 +610,27 @@ void CPO_Enter(void)
 	// alarm tone generator owns the audio path instead of the demodulator, so
 	// nothing off the air is audible, and a zero control word keeps it silent until
 	// the keyer speaks.
+#ifdef ENABLE_CW_MODULATOR
+	// From FM or AM the chip is still set up for that mode, and the alarm tone
+	// generator's output carries the RX audio chain's hiss with it there (filters,
+	// compander and the rest), even with the receiver off. Set the chip up exactly
+	// as for CW, as CW and USB already are when practice starts; with dual watch or
+	// cross band the RX VFO is another one, so it borrows CW for this call too.
+	// Called directly, not through a VFO reconfigure: that would end in
+	// ACTION_Monitor. The parking below then mutes everything it turned on.
+	{
+		const ModulationMode_t rx_modulation = gRxVfo->Modulation;
+		gRxVfo->Modulation = MODULATION_CW;
+		RADIO_SetupRegisters(false);
+		gRxVfo->Modulation = rx_modulation;
+	}
+#endif
 	BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
 	BK4819_WriteRegister(BK4819_REG_3F, 0x0000);        // Disable interrupts
+	// And take the receiver off the air altogether: practice is RF-muted, with no
+	// squelch to break. Band noise turns it back on while it plays, and CPO_Exit's
+	// VFO reconfigure (RADIO_SetupRegisters) does on the way out.
+	BK4819_ToggleGpioOut(BK4819_GPIO0_PIN28_RX_ENABLE, false);
 	BK4819_SetAF(BK4819_AF_ALAM);
 	BK4819_SetScrambleFrequencyControlWord(0);
 	AUDIO_AudioPathOn();
@@ -641,6 +666,10 @@ void CPO_Exit(void)
 	}
 #endif
 	CPO_Call_SetMode(CPO_CALL_MODE_OFF);
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	if (CW_Sweep_Active())
+		CW_Sweep_Toggle();  // stop it, and restore the CWvol sidetone
+#endif
 	s_popup = POPUP_NONE;
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	s_noise = false;
@@ -709,6 +738,9 @@ void CPO_Tick(void)
 	if (s_menu && --s_menu_10ms == 0) {
 		CloseMenu();   // keeping an edit, which has already applied
 	}
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	CW_Sweep_Tick10ms();
+#endif
 
 	if (s_needs_redraw | gCW_TX_DisplayUpdated) {
 		s_needs_redraw = false;
@@ -811,6 +843,12 @@ void CPO_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 		s_drill = gCW_CpoCallMode;
 		ShowPopup(POPUP_DRILL);
 		break;
+
+#ifdef ENABLE_CW_SIDETONE_SWEEP
+	case KEY_9:  // sidetone calibration sweep, test builds only
+		CW_Sweep_Toggle();
+		break;
+#endif
 
 	default:
 		break;

@@ -98,6 +98,9 @@ static void toggle_chan_scanlist(void)
     if(!IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE)) {
 #ifdef ENABLE_SCAN_RANGES
         CHFRSCANNER_ScanRange();
+#elif defined(ENABLE_CODE_PRACTICE) && defined(ENABLE_CW_MODULATOR)
+        CPO_Enter();
+        gRequestDisplayScreen = DISPLAY_CPO;
 #endif
         return;
     }
@@ -295,7 +298,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 #ifdef ENABLE_CW_MODULATOR
                 CW_OverlayEnter();
 #endif
-                APP_MenuOpen();            // overlay-apps selector
+                APP_MenuOpen(0xFFu);            // overlay-apps selector
 #ifdef ENABLE_CW_MODULATOR
                 CW_OverlayExit();
 #endif
@@ -305,10 +308,8 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             } else {
 #endif
 #ifdef ENABLE_CW_MODULATOR
-                if (gTxVfo->Modulation == MODULATION_CW) {
-                    gEeprom.CW_BREAKIN_ENABLE = !gEeprom.CW_BREAKIN_ENABLE;
-                    gRequestSaveSettings = true;
-                    gUpdateStatus        = true;
+                if (gTxVfo->Modulation == MODULATION_CW || RADIO_IsFmc(gTxVfo->Modulation)) {
+                    CW_SetBreakIn(!gEeprom.CW_BREAKIN_ENABLE);
                     break;
                 }
 #endif
@@ -1002,6 +1003,7 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
             return;
         }
 #endif
+#ifdef ENABLE_DTMF
         if (gScanStateDir == SCAN_OFF
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
             && gEeprom.DUAL_WATCH != DUAL_WATCH_FULL
@@ -1023,6 +1025,7 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
             gRequestDisplayScreen = DISPLAY_MAIN;
         }
         else
+#endif
             gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
     }
     else
@@ -1174,6 +1177,7 @@ void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         return;
 #endif
 
+#ifdef ENABLE_DTMF
     if (gDTMF_InputMode && bKeyPressed && !bKeyHeld) {
         const char Character = DTMF_GetCharacter(Key);
         if (Character != 0xFF)
@@ -1186,6 +1190,7 @@ void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             return;
         }
     }
+#endif
 
     // TODO: ???
 //  if (Key > KEY_PTT)

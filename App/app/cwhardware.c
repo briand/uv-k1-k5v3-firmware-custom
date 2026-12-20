@@ -21,6 +21,7 @@
 
 #include "misc.h"
 #include "app/cwhardware.h"
+#include "app/cwkeyer.h"
 #include "settings.h"
 #include "audio.h"
 #ifdef ENABLE_CODE_PRACTICE
@@ -378,11 +379,16 @@ static void usb_dbg_flush_if_idle(void)
 #endif
 
 // Raw read of the USB paddle pins, independent of key-input mode flags.
-// Pins are already configured as pulled-up inputs by CW_ConfigureUsbPaddlePins()
-// and left alone - no per-read setup needed. Each pin is read tri-state
-// (open/closed/indeterminate) via glitch_gpio_read() and held at its last
-// confident state through an indeterminate (RF-noisy) window, so a burst of
-// RF on the line can't latch a false key-down.
+// CW_ConfigureUsbPaddlePins() leaves both pins as pulled-up inputs. Each pin is
+// read tri-state (open/closed/indeterminate) via glitch_gpio_read() and held
+// at its last confident state through an indeterminate (RF-noisy) window, so a
+// burst of RF on the line can't latch a false key-down.
+//
+// On the UV-K1 the USB connector's ground floats behind the charging circuit,
+// so before each read both pins are briefly driven low and then released to
+// their pull-ups, discharging whatever the floating side has picked up. When
+// the USB ground is tied to radio ground (UV-K5 v3, or a K1 with a jumper
+// wire), the CWgnd hidden menu turns that off and the pins are only sampled.
 void CW_ReadUSBPaddleRaw(bool *tip_out, bool *ring_out)
 {
     static bool s_last_tip  = false;
@@ -390,20 +396,20 @@ void CW_ReadUSBPaddleRaw(bool *tip_out, bool *ring_out)
 
     uint32_t tip_active = 0, tip_mask = 0, ring_active = 0, ring_mask = 0;
 
+    if (!gEeprom.CW_USB_GROUNDED) {
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_DOWN);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);
+        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_DOWN);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_OUTPUT);
+        LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_11);
+        SYSTICK_DelayUs(20);
 
-
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_DOWN);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);    
-    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12); 
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_DOWN);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_OUTPUT);    
-    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_11); 
-    SYSTICK_DelayUs(20);
-
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_INPUT);
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_UP);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_INPUT);
-    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_UP);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_INPUT);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_UP);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_INPUT);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_UP);
+    }
     //SYSTICK_DelayUs(5);
     glitch_state_t ring = glitch_gpio_read(GPIOA, LL_GPIO_PIN_11, &ring_active, &ring_mask);
     if (ring != GLITCH_INDETERMINATE)
@@ -529,9 +535,15 @@ void CW_ReadKeys(CW_Input *in)
         n_dah = false;
     }
 
-    if (CW_KeyInputLockedOut(n_dit || n_dah)) {
+    // USB port paddle modes: PTT is a straight key next to the paddle. cwkeyer.c
+    // keys it; it's read here so playback stops on it too, behind the same lockout.
+    bool n_ptt = (gEeprom.CW_KEY_INPUT & (CW_KEY_FLAG_USB_PORT | CW_KEY_FLAG_NO_KEYER)) == CW_KEY_FLAG_USB_PORT
+        && CW_PttIsKey() && GPIO_IsPttPressed();  // FMC: PTT is voice there
+
+    if (CW_KeyInputLockedOut(n_dit || n_dah || n_ptt)) {
         n_dit = false;
         n_dah = false;
+        n_ptt = false;
     }
 
     bool deb_dit = s_last_dit;
@@ -568,6 +580,7 @@ void CW_ReadKeys(CW_Input *in)
     in->dah_rise = (!s_last_dah && deb_dah);
     in->dit = deb_dit;
     in->dah = deb_dah;
+    in->ptt = n_ptt;
 
     // Track which paddle was pressed most recently (a fresh press is exactly
     // a rising edge), for Ultimatic mode's "both held -> last one wins" rule.
@@ -614,13 +627,19 @@ void CW_ConfigurePortGround(bool enable)
 }
 
 // Configure USB port paddle pins (PA11 = DM, PA12 = DP).
-// When enabling: both become GPIO inputs with pull-ups (active-low paddle convention).
-// When disabling: restore to alternate-function mode for USB (AF10 on PY32F071).
-// Note: The USB CDC stack continues running in the background; only the pin mux changes.
+// When enabling: stop the USB peripheral and make both pins GPIO inputs with
+// pull-ups (active-low paddle convention).
+// When disabling: only if they were taken, give them back to USB and rejoin the
+// bus (VCP_Reattach), so a host can enumerate the radio again. Called on every
+// keyer deinit, so a release without a take must leave a live USB session alone.
+static bool s_usb_pins_taken;
+
 void CW_ConfigureUsbPaddlePins(bool enable)
 {
     LL_IOP_GRP1_EnableClock(LL_IOP_GRP1_PERIPH_GPIOA);
     if (enable) {
+        s_usb_pins_taken = true;
+
         // Assert USB reset then gate the APB1 clock so the PHY stops driving PA11/PA12.
         SET_BIT(USBD->CR, USBD_CR_Reset);
         LL_APB1_GRP1_DisableClock(LL_APB1_GRP1_PERIPH_USBD);
@@ -644,22 +663,21 @@ void CW_ConfigureUsbPaddlePins(bool enable)
 
         SYSTICK_DelayUs(GLITCH_SETTLE_US); // let the pins settle once, up front
 
-    } else {
-        // Restore PA11 and PA12 to USB alternate function.
-        // On PY32F071 the USB DM/DP function is AF10.
-        LL_GPIO_InitTypeDef init = {0};
-        init.Pin        = LL_GPIO_PIN_11 | LL_GPIO_PIN_12;
-        init.Mode       = LL_GPIO_MODE_ALTERNATE;
-        init.Alternate  = LL_GPIO_AF_10;
-        init.Pull       = LL_GPIO_PULL_NO;
-        init.Speed      = LL_GPIO_SPEED_FREQ_VERY_HIGH;
-        LL_GPIO_Init(GPIOA, &init);
+    } else if (s_usb_pins_taken) {
+        s_usb_pins_taken = false;
 
-        // Clear USB reset and re-enable the APB1 clock to restore USB functionality.
-        // Thse *should* be safe to do again if they were already correct
+        // Clearing the reset bit and restarting the clock is not enough: the
+        // peripheral lost its interrupt enables and endpoint setup, so the
+        // host's bus reset would go unanswered and it never enumerates.
         CLEAR_BIT(USBD->CR, USBD_CR_Reset);
-        LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_USBD);
-
+#ifdef ENABLE_USB
+        VCP_Reattach();
+#else
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_NO);
+        LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_NO);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_ANALOG);
+        LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_ANALOG);
+#endif
     }
 }
 

@@ -42,6 +42,7 @@
 #include "driver/uart.h"
 #include "external/printf/printf.h"
 #include "font.h"
+#include "fw_assets.h"
 #include "functions.h"
 #include "helper/battery.h"
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -71,8 +72,6 @@ center_line_t center_line = CENTER_LINE_NONE;
     static int8_t RxLine;
     static uint32_t RxOnVfofrequency;
 
-    bool isMainOnlyInputDTMF = false;
-
     static bool isMainOnly()
     {
         return (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF) && (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF);
@@ -89,9 +88,11 @@ center_line_t center_line = CENTER_LINE_NONE;
 static bool     gScanProgressSessionActive;
 static bool     gScanProgressSessionIsMemory;
 static uint8_t  gScanProgressSessionScanList;
+#ifdef ENABLE_SCAN_RANGES
 static uint32_t gScanProgressSessionRangeStart;
 static uint32_t gScanProgressSessionRangeStop;
 static uint32_t gScanProgressSessionStep;
+#endif
 static uint16_t gScanProgressMemoryTotal;
 static uint8_t  gScanProgressMemoryMap[SCAN_PROGRESS_MR_CHANNEL_BYTES];
 static uint8_t  gScanProgressMemoryExcludeOrdinalMap[SCAN_PROGRESS_MR_CHANNEL_BYTES];
@@ -156,14 +157,13 @@ static void UI_MAIN_DrawBeamLine(void)
 }
 #endif
 
-const char *const VfoStateStr[] = {
-       [VFO_STATE_NORMAL]="",
-       [VFO_STATE_BUSY]="BUSY",
-       [VFO_STATE_BAT_LOW]="BAT LOW",
-       [VFO_STATE_TX_DISABLE]="TX DISABLE",
-       [VFO_STATE_TIMEOUT]="TIMEOUT",
-       [VFO_STATE_VOLTAGE_HIGH]="VOLT HIGH"
-};
+_Static_assert((int)VFO_STATE_NORMAL == (int)UI_TEXT_VFO_NORMAL &&
+               (int)VFO_STATE_BUSY == (int)UI_TEXT_VFO_BUSY &&
+               (int)VFO_STATE_BAT_LOW == (int)UI_TEXT_VFO_BAT_LOW &&
+               (int)VFO_STATE_TX_DISABLE == (int)UI_TEXT_VFO_TX_DISABLE &&
+               (int)VFO_STATE_TIMEOUT == (int)UI_TEXT_VFO_TIMEOUT &&
+               (int)VFO_STATE_VOLTAGE_HIGH == (int)UI_TEXT_VFO_VOLT_HIGH,
+               "VFO state text mapping changed");
 
 #if defined(ENABLE_FEAT_F4HWN_SCAN_FASTER) && defined(ENABLE_FEAT_F4HWN_SCAN_RSSI)
 static uint8_t UI_MAIN_GetScanRssiSparklineMask(uint8_t previousLevel, uint8_t level)
@@ -296,7 +296,7 @@ static void UI_MAIN_DrawScanListName(void)
     char text[16];
 
     // Manual formatting instead of snprintf: much smaller on a divide-less M0 core
-    strcpy(text, "SCAN LIST ");
+    UI_LoadText(text, sizeof(text), UI_TEXT_SCAN_LIST);
     char *p = text + 10;                     // sizeof("SCAN LIST ") - 1
 
     if (scan_list == SCAN_LIST_MODE_MIX) {
@@ -505,9 +505,9 @@ static void ScanProgress_SetPriorityFields(uint8_t label, uint8_t seen_mask, uin
         (uint8_t)((hold_frames << SCAN_PROGRESS_PRIORITY_HOLD_SHIFT) & SCAN_PROGRESS_PRIORITY_HOLD_MASK);
 }
 
+#ifdef ENABLE_SCAN_RANGES
 static bool ScanProgress_BuildRangeIndex(uint32_t *current_index_out, uint32_t *total_out)
 {
-#ifdef ENABLE_SCAN_RANGES
     uint32_t step = gScanProgressSessionStep ? gScanProgressSessionStep : 1;
     uint32_t total = ((gScanProgressSessionRangeStop - gScanProgressSessionRangeStart) / step) + 1;
     uint32_t current_freq = gRxVfo->freq_config_RX.Frequency;
@@ -532,12 +532,8 @@ static bool ScanProgress_BuildRangeIndex(uint32_t *current_index_out, uint32_t *
     *total_out = total;
 
     return true;
-#else
-    (void)current_index_out;
-    (void)total_out;
-    return false;
-#endif
 }
+#endif
 
 static bool UI_DrawScanProgress(void)
 {
@@ -979,7 +975,9 @@ static void DrawCWPopup(void)
 			break;
 		case CW_POPUP_KEY_INPUT:
 		case CW_POPUP_KEY_STUCK:
-			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK" : "KEY INPUT";
+		case CW_POPUP_USB_HOST:
+			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK"
+			      : (kind == CW_POPUP_USB_HOST)  ? "USB CONNECTED" : "KEY INPUT";
 			text  = NULL;
 			break;
 		default:
@@ -1239,13 +1237,11 @@ void DisplayRSSIBar(const bool now)
 
         clean = !clean;
 
-        if(clean) {
-            for(uint8_t i = 0; i < sizeof(BITMAP_VFO_Default); i++)
-                p_line0[i] = (p_line0[i] & 0x80) | BITMAP_VFO_Default[i];
-        } else {
-            for(uint8_t i = 0; i < sizeof(BITMAP_VFO_Empty); i++)
-                p_line0[i] = (p_line0[i] & 0x80) | BITMAP_VFO_Empty[i];
-        }
+        uint8_t marker[sizeof(BITMAP_VFO_Default)];
+        FW_ASSETS_Read(clean ? BITMAP_VFO_Default : BITMAP_VFO_Empty,
+                       marker, sizeof(marker));
+        for(uint8_t i = 0; i < sizeof(marker); i++)
+            p_line0[i] = (p_line0[i] & 0x80) | marker[i];
 
         ST7565_DrawLine(0, RxLine + 1, p_line0, sizeof(BITMAP_VFO_Default));
     }
@@ -1502,10 +1498,12 @@ static bool gFullWatchArrowsVisible;
 
 static void UI_MAIN_DrawFullWatchArrows(uint8_t x, uint8_t phase)
 {
-    const uint8_t *glyph = gFont3x5['>' - ' '];
+    uint8_t glyph[3];
     uint8_t *line = gFrameBuffer[FULL_WATCH_ARROW_Y / 8u];
     const uint8_t mask = (uint8_t)(0x1Fu << (FULL_WATCH_ARROW_Y % 8u));
     const uint8_t end = x + FULL_WATCH_ARROW_WIDTH;
+
+    FW_ASSETS_Read(gFont3x5['>' - ' '], glyph, sizeof(glyph));
 
     for (uint8_t column = 0; column < FULL_WATCH_ARROW_WIDTH; column++)
         line[x + column] &= (uint8_t)~mask;
@@ -1548,6 +1546,8 @@ void UI_MAIN_UpdateFullWatchArrows(void)
 
 static void UI_MAIN_DrawFullWatchPriorities(void)
 {
+    char label[UI_TEXT_SIZE];
+
     if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL ||
         (gCurrentFunction != FUNCTION_FOREGROUND &&
          gCurrentFunction != FUNCTION_POWER_SAVE) ||
@@ -1561,8 +1561,10 @@ static void UI_MAIN_DrawFullWatchPriorities(void)
         return;
 
     gFullWatchArrowsVisible = true;
-    GUI_DisplaySmallest(count == 1 ? "TRIPLE WATCH" : "QUAD WATCH",
-                        3u, 25u, false, true);
+    UI_LoadText(label, sizeof(label), count == 1
+        ? UI_TEXT_TRIPLE_WATCH
+        : UI_TEXT_QUAD_WATCH);
+    GUI_DisplaySmallest(label, 3u, 25u, false, true);
     UI_MAIN_DrawFullWatchArrows(count == 1 ? 53u : 45u,
                                 APP_GetFullWatchScrollPhase());
 
@@ -1611,7 +1613,7 @@ static void UI_PrintScanRangeCss(char *String, uint8_t LabelX, uint8_t ValueX, u
 static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
 {
     char label[20];
-    strcpy(label, gSubMenu_SIDEFUNCTIONS[index]);
+    FW_ASSETS_STRCPY(label, gSubMenu_SIDEFUNCTIONS, index);
 
     char *newline = strchr(label, '\n');
     if (newline != NULL)
@@ -1642,7 +1644,8 @@ void UI_DisplayMain(void)
     UI_DisplayClear();
 
     if(gLowBattery && !gLowBatteryConfirmed) {
-        UI_DisplayPopup("LOW BATTERY");
+        UI_LoadText(String, sizeof(String), UI_TEXT_LOW_BATTERY);
+        UI_DisplayPopup(String);
         ST7565_BlitFullScreen();
         return;
     }
@@ -1783,6 +1786,7 @@ void UI_DisplayMain(void)
 #endif
 
 
+#ifdef ENABLE_DTMF
             if (gDTMF_InputMode
 #ifdef ENABLE_DTMF_CALLING
                 || gDTMF_CallState != DTMF_CALL_STATE_NONE || gDTMF_IsTx
@@ -1826,13 +1830,11 @@ void UI_DisplayMain(void)
                 if (isMainOnly())
                 {
                     UI_PrintString(pPrintStr, 2, 0, 5, 8);
-                    isMainOnlyInputDTMF = true;
                     center_line = CENTER_LINE_IN_USE;
                 }
                 else
                 {
                     UI_PrintString(pPrintStr, 2, 0, 0 + (vfo_num * 3), 8);
-                    isMainOnlyInputDTMF = false;
                     center_line = CENTER_LINE_IN_USE;
                     continue;
                 }
@@ -1842,17 +1844,18 @@ void UI_DisplayMain(void)
                 continue;
 #endif
             }
+#endif // ENABLE_DTMF
 
             // highlight the selected/used VFO with a marker
             if (isMainVFO)
-                memcpy(p_line0 + 0, BITMAP_VFO_Default, sizeof(BITMAP_VFO_Default));
+                FW_ASSETS_COPY(p_line0 + 0, BITMAP_VFO_Default);
         }
         else // active TX VFO
         {   // highlight the selected/used VFO with a marker
             if (isMainVFO)
-                memcpy(p_line0 + 0, BITMAP_VFO_Default, sizeof(BITMAP_VFO_Default));
+                FW_ASSETS_COPY(p_line0 + 0, BITMAP_VFO_Default);
             else
-                memcpy(p_line0 + 0, BITMAP_VFO_NotDefault, sizeof(BITMAP_VFO_NotDefault));
+                FW_ASSETS_COPY(p_line0 + 0, BITMAP_VFO_NotDefault);
         }
 
         uint32_t frequency = displayVfo->pRX->Frequency;
@@ -1893,7 +1896,7 @@ void UI_DisplayMain(void)
                     // if (RxBlink == 0 || RxBlink == 1) {
                         if(gRxVfo->Modulation == MODULATION_AM) {
                             #ifdef ENABLE_FEAT_F4HWN_AUDIO
-                                strcpy(String, gSubMenu_SET_AUD_AM[gSetting_set_audio_am]);
+                                FW_ASSETS_STRCPY(String, gSubMenu_SET_AUD_AM, gSetting_set_audio_am);
                             #else
                                 strcpy(String, "AIR");
                             #endif
@@ -1903,7 +1906,7 @@ void UI_DisplayMain(void)
                         }
                         else {
                             #ifdef ENABLE_FEAT_F4HWN_AUDIO
-                                strcpy(String, gSubMenu_SET_AUD_FM[gSetting_set_audio_fm]);
+                                FW_ASSETS_STRCPY(String, gSubMenu_SET_AUD_FM, gSetting_set_audio_fm);
                             #else
                                 strcpy(String, "RX");
                             #endif
@@ -1929,7 +1932,6 @@ void UI_DisplayMain(void)
 #endif
                 ) {
                     //UI_PrintStringSmallNormal(">>", 8, 0, line);
-                    //memcpy(p_line0 + 14, BITMAP_VFO_Default, sizeof(BITMAP_VFO_Default));
                     GUI_DisplaySmallest(">>", 8, RxLine == 0 ? 1 : 33, false, true);
                 }
 
@@ -1942,7 +1944,7 @@ void UI_DisplayMain(void)
         if((gScanStateDir == SCAN_OFF || vfo_num != gEeprom.RX_VFO) && TX_freq_check(frequency) != 0 && displayVfo->TX_LOCK == true)
         {
             if (!FUNCTION_IsRx() || RxOnVfofrequency != frequency)
-                memcpy(p_line0 + 24, BITMAP_VFO_Lock, sizeof(BITMAP_VFO_Lock));
+                FW_ASSETS_COPY(p_line0 + 24, BITMAP_VFO_Lock);
         }
 
         if (IS_MR_CHANNEL(displayChannel))
@@ -2023,8 +2025,11 @@ void UI_DisplayMain(void)
 
         if (state != VFO_STATE_NORMAL)
         {
-            if (state < ARRAY_SIZE(VfoStateStr))
-                UI_PrintString(VfoStateStr[state], 35, 0, line, 8);
+            if (state < _VFO_STATE_LAST_ELEMENT) {
+                UI_LoadText(String, sizeof(String),
+                            (UI_Text_t)(UI_TEXT_VFO_NORMAL + state));
+                UI_PrintString(String, 35, 0, line, 8);
+            }
         }
         else if (gInputBoxIndex > 0 && IS_FREQ_CHANNEL(displayChannel) && gEeprom.TX_VFO == vfo_num)
         {   // user entering a frequency
@@ -2122,7 +2127,7 @@ void UI_DisplayMain(void)
                 // compander symbol
 #ifndef ENABLE_BIG_FREQ
                 if (att->compander)
-                    memcpy(p_line0 + 120 + LCD_WIDTH, BITMAP_compand, sizeof(BITMAP_compand));
+                    FW_ASSETS_COPY(p_line0 + 120 + LCD_WIDTH, BITMAP_compand);
 #else
                 // TODO:  // find somewhere else to put the symbol
 #endif
@@ -2241,9 +2246,9 @@ void UI_DisplayMain(void)
                 const ChannelAttributes_t* att = MR_GetChannelAttributes(displayChannel);
                 if (att->compander)
 #ifdef ENABLE_BIG_FREQ
-                    memcpy(p_line0 + 120, BITMAP_compand, sizeof(BITMAP_compand));
+                    FW_ASSETS_COPY(p_line0 + 120, BITMAP_compand);
 #else
-                    memcpy(p_line0 + 120 + LCD_WIDTH, BITMAP_compand, sizeof(BITMAP_compand));
+                    FW_ASSETS_COPY(p_line0 + 120 + LCD_WIDTH, BITMAP_compand);
 #endif
             }
         }
@@ -2313,7 +2318,11 @@ void UI_DisplayMain(void)
 #endif
         const ModulationMode_t mod = vfoInfo->Modulation;
         switch (mod){
-            case MODULATION_FM: {
+            case MODULATION_FM:
+#ifdef ENABLE_FEAT_NR7Y_FMC
+            case MODULATION_FMC:  // FM underneath: same CT/DC sub-audio marker
+#endif
+            {
                 const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
                 const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_F4HWN
@@ -2324,6 +2333,14 @@ void UI_DisplayMain(void)
                 if (code_type < ARRAY_SIZE(code_list))
                     s = code_list[code_type];
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_FEAT_NR7Y_FMC
+                // "FMCW" where it fits: the smallest font has room before the power
+                // level, the classic layout's small font only for "FMC" before the
+                // CT/DC marker at x 22. Shown while transmitting too, unlike "FM".
+                if (mod == MODULATION_FMC)
+                    t = gSetting_set_gui ? gModulationStr[mod] : "FMCW";
+                else
+#endif
                 if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                     t = gModulationStr[mod];
 #endif
@@ -2435,7 +2452,7 @@ void UI_DisplayMain(void)
 
             if(userPower == true)
             {
-                memcpy(p_line0 + 256 + arrowPos, BITMAP_PowerUser, sizeof(BITMAP_PowerUser));
+                FW_ASSETS_COPY(p_line0 + 256 + arrowPos, BITMAP_PowerUser);
             }
         }
 
@@ -2501,30 +2518,19 @@ void UI_DisplayMain(void)
 #if ENABLE_FEAT_F4HWN
         const uint8_t displayBandwidth = vfoInfo->CHANNEL_BANDWIDTH;
 
-        // CW and SSB always run the 6.25k filter, so name it instead of W/N.
-        // A RIT/XIT tag takes its place while an offset is applied.
-        if (!RADIO_HasFilterChoice(vfoInfo))
-        {
-        #ifdef ENABLE_CW_MODULATOR
-            if (!(isMainVFO && vfoInfo->Modulation == MODULATION_CW && CW_RIT_TagVisible()))
-        #endif
-            {
-                if (gSetting_set_gui)
-                    UI_PrintStringSmallNormal("6k", LCD_WIDTH + 80, 0, line + 1);
-                else
-                    GUI_DisplaySmallest("6k", 91, line == 0 ? 17 : 49, false, true);
-            }
-        }
-        else
+        // W/N in every mode. On the main VFO in CW, a RIT/XIT tag takes its
+        // place while an offset is applied.
+    #ifdef ENABLE_CW_MODULATOR
+        if (!(isMainVFO && vfoInfo->Modulation == MODULATION_CW && CW_RIT_TagVisible()))
+    #endif
         {
         #ifdef ENABLE_FEAT_F4HWN_NARROWER
             // SetNFM upgrades FM's narrow to 6.25k, so "N+" says something
-            // here. CW/SSB never reach this branch when the extra filter is
-            // compiled in; without it they share the FM widths and the upgrade
-            // applies to them too, so no modulation test is needed either way.
+            // there. It doesn't move AM, CW or SSB.
             bool narrower = 0;
 
-            if (displayBandwidth == BANDWIDTH_NARROW && gSetting_set_nfm == 1)
+            if (displayBandwidth == BANDWIDTH_NARROW && gSetting_set_nfm == 1 &&
+                vfoInfo->Modulation == MODULATION_FM)
             {
                 narrower = 1;
             }
@@ -2682,7 +2688,7 @@ void UI_DisplayMain(void)
 #ifdef ENABLE_AUDIO_BAR
         if (gSetting_mic_bar && gCurrentFunction == FUNCTION_TRANSMIT 
 #ifdef ENABLE_CW_MODULATOR
-			&& gCurrentVfo->Modulation != MODULATION_CW
+			&& gCurrentVfo->Modulation != MODULATION_CW && !CW_FmcKeyed()  // not keyed FMC either
 #endif
 		) {	
             center_line = CENTER_LINE_AUDIO_BAR;
@@ -2692,7 +2698,7 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_CW_MODULATOR
-		if (gCurrentFunction == FUNCTION_TRANSMIT && gCurrentVfo->Modulation == MODULATION_CW && gCW_TX_Display[0] != 0)
+		if (gCurrentFunction == FUNCTION_TRANSMIT && (gCurrentVfo->Modulation == MODULATION_CW || CW_FmcKeyed()) && gCW_TX_Display[0] != 0)
 		{	// show CW characters being transmitted
 			center_line = CENTER_LINE_CW_DECODE;
                         DrawCWDecodeBar();
@@ -2718,7 +2724,7 @@ void UI_DisplayMain(void)
 #endif
         if (rx || gCurrentFunction == FUNCTION_FOREGROUND || gCurrentFunction == FUNCTION_POWER_SAVE)
         {
-            #if 1
+#ifdef ENABLE_DTMF
                 if (gSetting_live_DTMF_decoder &&
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
                     gEeprom.DUAL_WATCH != DUAL_WATCH_FULL &&
@@ -2752,25 +2758,12 @@ void UI_DisplayMain(void)
 
 #endif
                 }
-            #else
-                if (gSetting_live_DTMF_decoder && gDTMF_RX_index > 0)
-                {   // show live DTMF decode
-                    const unsigned int len = gDTMF_RX_index;
-                    const unsigned int idx = (len > (17 - 5)) ? len - (17 - 5) : 0;  // limit to last 'n' chars
-
-                    if (gScreenToDisplay != DISPLAY_MAIN ||
-                        gDTMF_CallState != DTMF_CALL_STATE_NONE)
-                        return;
-
-                    center_line = CENTER_LINE_DTMF_DEC;
-
-                    sprintf(String, "DTMF %s", gDTMF_RX_live + idx);
-                    UI_PrintStringSmallNormal(String, 2, 0, 3);
-                }
-            #endif
-
 #ifdef ENABLE_SHOW_CHARGE_LEVEL
-            else if (gChargingWithTypeC)
+                else
+#endif
+#endif // ENABLE_DTMF
+#ifdef ENABLE_SHOW_CHARGE_LEVEL
+            if (gChargingWithTypeC)
             {   // charging .. show the battery state
                 if (gScreenToDisplay != DISPLAY_MAIN
 #ifdef ENABLE_DTMF_CALLING

@@ -37,6 +37,7 @@ typedef enum {
 	CW_POPUP_SPEED,        // up/down change WPM live; the new speed stays however the popup closes
 	CW_POPUP_KEY_INPUT,    // same as keyer mode, for the key input
 	CW_POPUP_KEY_STUCK,    // the pending input failed the stuck-key check
+	CW_POPUP_USB_HOST,     // the pending input is a USB port mode, but a host has the port
 	CW_POPUP_TX_TIMEOUT,   // a stuck key tripped the transmit timeout
 } CW_PopupKind_t;
 

@@ -259,7 +259,7 @@ i8 dbm_corr[7];
 // --------------------
 
 #seekto 0x00A0C0;
-u8 alarm_mode;
+u8 set_rxg;           // SetRxG noise gate since F4HWN v7 (was the unused alarm_mode)
 u8 roger_beep;
 u8 rp_ste;
 u8 TX_VFO;
@@ -556,8 +556,7 @@ SET_NFM_LIST = ["NARROW", "NARROWER"]
 # NARROWEST selector on CW/USB channels, so TX_LOCK could never be set there.
 # Schema 2 gives bit 6 back to TX_LOCK and keeps the filter in bit 1 as a plain
 # wide/narrow flag, with the firmware deciding what those mean per modulation
-# (FM 25k/12.5k, AM its own pair). CW and SSB have a single 6.25k filter and
-# ignore the bit.
+# (see the filter tables below).
 #
 # Schema 1 is read-only: an image is upgraded in memory on load and only ever
 # written back as schema 2. Pre-v1.4 firmware never wrote the marker, so it
@@ -600,25 +599,85 @@ def _nr7y_schema_from_image(img):
         schema = legacy[0]
     return NR7Y_SCHEMA_LEGACY if schema == 0xFF else schema
 
-# modulation -> (wide name, narrow name). CW and USB have a single filter, so both
-# entries are the same name.
+# ---- Channel filter -------------------------------------------------------
+# Bit 1 of the flags byte: 0 wide and 1 narrow in every modulation. The
+# firmware decides the width per modulation (RADIO_FilterFor in radio.c):
+#
+#   FM       25k     / 12.5k (6.25k with SetNFM)
+#   AM       25k     / its AM preset
+#   CW, USB  6.25k   / the BK4829's narrowest preset (width unmeasured)
+#
+# The Filter column (the "filter" extra) shows the bit for every mode. FM and
+# AM also carry it in the mode name, NFM and NAM, because that is how CHIRP
+# moves narrow between radios: CHIRP refuses to import a mode the radio does
+# not list, so an NFM channel from another radio or RepeaterBook would be
+# dropped. USB and CW have no narrow names (CHIRP has NCW but no NUSB), so the
+# column is the only place for theirs.
+NR7Y_FILTER_LIST = ["Wide", "Narrow"]
+NR7Y_MOD_USB = 2
+NR7Y_MOD_CW = 3
+# FMC (FM with the CW keyer on top) has no CHIRP mode of its own. It shows as FM
+# or NFM, and writing an FM-family name back keeps a stored FMC channel FMC.
+NR7Y_MOD_FMC = 4
+
+# modulation -> (wide mode name, narrow mode name)
 _NR7Y_MODE_NAME = {
     0: ("FM", "NFM"),
     1: ("AM", "NAM"),
-    2: ("USB", "USB"),
-    3: ("CW", "CW"),
+    NR7Y_MOD_USB: ("USB", "USB"),
+    NR7Y_MOD_CW: ("CW", "CW"),
+    NR7Y_MOD_FMC: ("FM", "NFM"),
 }
 
-# mode name -> (modulation, bandwidth). A bandwidth of None means the bit does
-# nothing for that mode (USB and CW), so it's stored as wide.
+# mode name -> (modulation, the filter bit the name fixes, or None where the
+# name says nothing about it)
 _NR7Y_MODE_BITS = {
     "FM":  (0, 0),
     "NFM": (0, 1),
     "AM":  (1, 0),
     "NAM": (1, 1),
-    "USB": (2, None),
-    "CW":  (3, None),
+    "USB": (NR7Y_MOD_USB, None),
+    "CW":  (NR7Y_MOD_CW, None),
 }
+
+
+def _nr7y_resolve_filter(mod, name_bit, column_bit, stored):
+    """Filter bit to store for a memory being written.
+
+    mod and name_bit come from the mode name (_NR7Y_MODE_BITS), column_bit from
+    the Filter column (None if the memory has no such extra), and stored is the
+    record's current (modulation, bit), or None if it is empty.
+
+    A channel that is new, or new to its modulation, starts where the firmware
+    starts it (RADIO_DefaultBandwidth): CW narrow. FM and AM take the mode
+    name, and USB the column. Otherwise whichever of the mode name and the
+    column differs from what is stored is the one the user changed.
+    """
+    if stored is None or stored[0] != mod:
+        if name_bit is not None:
+            return name_bit
+        if mod == NR7Y_MOD_CW:
+            return 1
+        return column_bit or 0
+
+    stored_bit = stored[1]
+    if name_bit is not None and name_bit != stored_bit:
+        return name_bit
+    if column_bit is not None and column_bit != stored_bit:
+        return column_bit
+    return stored_bit
+
+
+def _nr7y_filter_setting(bit):
+    """The per-memory Filter column, showing the stored bit."""
+    val = RadioSettingValueList(NR7Y_FILTER_LIST, current_index=bit & 1)
+    rs = RadioSetting("filter", "Filter", val)
+    rs.set_doc('Filter: wide or narrow receive filter. The width depends on '
+               'the mode: FM 25k / 12.5k, AM 25k / narrow AM, CW and USB '
+               'the two narrowest the radio has. FM and AM also show narrow '
+               'as NFM and NAM.')
+    return rs
+
 
 # Set RxA value
 SET_RXA_FM_LIST = ["FLAT", "CLEAN", "MID", "BOOST", "MAX"]
@@ -743,7 +802,6 @@ VOICE_LIST = ["OFF", "Chinese", "English"]
 
 # ACTIVE CHANNEL
 TX_VFO_LIST = ["A", "B"]
-ALARMMODE_LIST = ["SITE", "TONE"]
 ROGER_LIST = ["OFF", "Roger beep (ROGER)", "MDC data burst (MDC)"]
 RTE_LIST = ["OFF", "100ms", "200ms", "300ms", "400ms",
             "500ms", "600ms", "700ms", "800ms", "900ms", "1000ms"]
@@ -967,13 +1025,13 @@ _NR7Y_CW_MACRO_TEXT_MAX = _NR7Y_CW_MACRO_MAX_LEN * 6
 # CW key input mode display strings, by menu index
 _NR7Y_CW_KEY_INPUT_MODES = [
     "PTT HandKey",           # 0: 0x08
-    "Port HandKey",          # 1: 0x18
+    "TRS HandKey",           # 1: 0x18
     "Side Btn Iambic",       # 2: 0x04
     "Side Btn Iambic Rev",   # 3: 0x05
-    "Port Iambic",           # 4: 0x12
-    "Port Iambic Reversed",  # 5: 0x13
-    "Port and Btn Iambic",       # 6: 0x16
-    "Port and Btn Iambic Rev",   # 7: 0x17
+    "TRS Iambic",            # 4: 0x12
+    "TRS Iambic Reversed",   # 5: 0x13
+    "TRS and Btn Iambic",        # 6: 0x16
+    "TRS and Btn Iambic Rev",    # 7: 0x17
     "USB Port Iambic",           # 8: 0x20
     "USB Port Iambic Rev",       # 9: 0x21
     "USB Port HandKey",          # 10: 0x28
@@ -1005,10 +1063,21 @@ _NR7Y_CW_ROGER_DITS_MIN = 3
 _NR7Y_CW_ROGER_DITS_MAX = 20
 _NR7Y_CW_ROGER_DITS_DEFAULT = 9
 
+# Proper roger type, indexed like CW_ROGER_TYPE_* in App/settings.h
+_NR7Y_CW_ROGER_TYPES = ["Normal", "Stuttering", "Skipping"]
+
+# CW decode line display duration, indexed like CW_DISPLAY_* in App/settings.h
+_NR7Y_CW_DISPLAY_OPTS = ["1000 ms", "5000 ms", "10000 ms", "Infinite"]
+
 # Break-in hang time in 10 ms units, mirrors CW_HANG_10MS_* in App/settings.h
 _NR7Y_CW_HANG_10MS_MIN = 1
 _NR7Y_CW_HANG_10MS_MAX = 200
 _NR7Y_CW_HANG_10MS_DEFAULT = 30
+
+# FMC hang time in 10 ms units, mirrors FMC_HANG_10MS_* in App/settings.h
+_NR7Y_FMC_HANG_10MS_MIN = 1
+_NR7Y_FMC_HANG_10MS_MAX = 250
+_NR7Y_FMC_HANG_10MS_DEFAULT = 150
 
 # Code practice band noise level (shown 1-16), QSO drill difficulty and pile-up
 # size; mirror CW_PRACTICE_NOISE_LEVEL_*, CW_QSO_* and CW_QSO_PILE_* in
@@ -1042,13 +1111,18 @@ _NR7Y_CW_FIELDS = {
                         _NR7Y_CW_HANG_10MS_DEFAULT),
     "farnsworth_wpm":  (9, 0, _NR7Y_CW_FARNSWORTH_WPM_MAX, 0),
     "farnsworth_auto": (10, 0, 1, 0),
-    "noise":           (11, 0, 1, 0),
-    "noise_level":     (12, 0, _NR7Y_CW_NOISE_LEVEL_MAX, _NR7Y_CW_NOISE_LEVEL_DEFAULT),
-    "qso_difficulty":  (13, 0, len(_NR7Y_CW_QSO_DIFFICULTIES) - 1, 0),
-    "qso_pile":        (14, 1, _NR7Y_CW_QSO_PILE_MAX, _NR7Y_CW_QSO_PILE_DEFAULT),
-    "call_len":        (15, _NR7Y_CW_CALL_LEN_MIN, _NR7Y_CW_CALL_LEN_MAX, _NR7Y_CW_CALL_LEN_DEFAULT),
+    "roger_type":      (11, 0, len(_NR7Y_CW_ROGER_TYPES) - 1, 0),
+    "display":         (12, 0, len(_NR7Y_CW_DISPLAY_OPTS) - 1, 0),
+    "usb_grounded":    (13, 0, 1, 0),   # CWgnd, hidden menu only
+    "fmc_hang_10ms":   (14, _NR7Y_FMC_HANG_10MS_MIN, _NR7Y_FMC_HANG_10MS_MAX,
+                        _NR7Y_FMC_HANG_10MS_DEFAULT),
+    "noise":           (15, 0, 1, 0),
+    "noise_level":     (16, 0, _NR7Y_CW_NOISE_LEVEL_MAX, _NR7Y_CW_NOISE_LEVEL_DEFAULT),
+    "qso_difficulty":  (17, 0, len(_NR7Y_CW_QSO_DIFFICULTIES) - 1, 0),
+    "qso_pile":        (18, 1, _NR7Y_CW_QSO_PILE_MAX, _NR7Y_CW_QSO_PILE_DEFAULT),
+    "call_len":        (19, _NR7Y_CW_CALL_LEN_MIN, _NR7Y_CW_CALL_LEN_MAX, _NR7Y_CW_CALL_LEN_DEFAULT),
 }
-_NR7Y_CW_SETTINGS_SIZE = 16
+_NR7Y_CW_SETTINGS_SIZE = 20
 
 
 def _nr7y_unpack_v1_cw_settings(old):
@@ -1080,11 +1154,13 @@ def _nr7y_unpack_v1_cw_settings(old):
 # the module assumes its features rather than reading build options (F4HWN v6.2
 # stopped writing them). Change these with the preset.
 _NR7Y_BUILD = {
+    "dtmf": False,          # ENABLE_DTMF: off in CW (no PTT ID, no DTMF settings)
     "fm_radio": True,
     "noaa": False,
     "voice": False,
     "vox": True,
     "rescue_ops": False,
+    "scan_faster": False,
     "wide_rx": True,
 }
 
@@ -1326,12 +1402,13 @@ def _check_upload_target(serport, firmware):
     the module cannot assume the radio in front of it is the one the image came
     from - it has to ask, before the first write.
     """
-    # 1. Right firmware family? The handshake string is AUTHOR_STRING_2 plus
-    #    VERSION_STRING_2 from the firmware's version.c. Our tree sets
-    #    AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion sets it to
-    #    F4HWN. Locally built firmware reports a bare "Brass " because only the
-    #    release workflow injects a tag, so match on the prefix alone. NR7Y
-    #    passes here so a v1.x radio gets gate 2's "update the firmware" error.
+    # 1. Right firmware family? The handshake string is HELLO_VERSION_STRING
+    #    from the firmware's version.c: AUTHOR_STRING_2, '@', and the Fusion
+    #    base version host tools key on (e.g. "Brass @ v7.0.0"). Before that
+    #    split it was "Brass <tag>", or a bare "Brass " for local builds. Our
+    #    tree sets AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion
+    #    sets it to F4HWN. Match on the prefix alone. NR7Y passes here so a
+    #    v1.x radio gets gate 2's "update the firmware" error.
     if not (firmware or "").startswith(("Brass", "NR7Y")):
         raise errors.RadioError(
             "This module only programs Brass CW firmware.\n"
@@ -1515,6 +1592,16 @@ def do_upload(radio):
 
     _resetradio(serport)
     return True
+
+
+def _dtmf_code(raw, charset, min_len, default):
+    """A DTMF code as the firmware loads it: blank (erased flash), too short, or
+    holding a character it can't send reads as its default (SETTINGS_LoadEepromDtmf
+    in App/settings.c). Otherwise CHIRP rejects the value and can't save settings."""
+    code = str(raw).upper().strip("\x00\xff\x20")
+    if len(code) < min_len or any(c not in charset for c in code):
+        return default
+    return code
 
 
 def min_max_def(value, min_val, max_val, default):
@@ -1810,7 +1897,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
     def _eeprom_version_string(self):
         """Firmware version recorded in the image itself, or "" if absent.
 
-        The firmware stamps VERSION_STRING_2 into the EEPROM at boot (see
+        The firmware stamps BRASS_VERSION (VERSION_STRING_2 before the
+        hello/display split) into the EEPROM at boot (see
         SETTINGS_InitEEPROM in settings.c), so unlike FIRMWARE_VERSION - which
         is only set during a live download - this travels with a saved .img and
         can be read with no radio attached.
@@ -1830,19 +1918,58 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
             out.append(ch)
         return ''.join(out).strip()
 
+    def _firmware_label(self):
+        """Human-readable firmware version, or "" when nothing is known.
+
+        The live UART hello reports the Fusion base for host tools ("Brass @
+        v7.0.0"); our own release is the 0xA160 stamp. Combine them as
+        "Brass v2.1 on F4HWN v7.0.0". Firmware from before the split reports
+        "Brass v2.0" in the hello, which is shown as is.
+        """
+        live = self.FIRMWARE_VERSION or ""
+        img = self._eeprom_version_string()
+        if live:
+            if "@" in live and img:
+                author, _, fusion = live.partition("@")
+                return "%s %s on F4HWN %s" % (author.strip(), img,
+                                              fusion.strip())
+            return live
+        if img:
+            return "%s (recorded in this image, not read live)" % img
+        return ""
+
     # ---------------------------------------------------------------- mode bits
 
     def _nr7y_apply_mode(self, _mem_chan, memory):
-        """Write modulation and bandwidth for the memory's mode.
+        """Write modulation and filter bit for the memory being set.
 
-        The mode string fixes the bandwidth bit for FM and AM, where FM/NFM
-        and AM/NAM are the ordinary CHIRP convention. USB and CW have a single
-        6.25 kHz filter on this firmware, so their bit does nothing and is
-        stored as wide.
+        Call it before anything else is written to the record: it reads what
+        is stored now to tell which of the mode name and the Filter column
+        changed. See _nr7y_resolve_filter().
         """
-        mod, bw = _NR7Y_MODE_BITS.get(memory.mode, (0, 0))
+        mod, name_bit = _NR7Y_MODE_BITS.get(memory.mode, (0, 0))
+
+        # A memory from CSV or another radio may have no such column, or one
+        # of its own under the same name; only ours counts
+        column_bit = None
+        if "filter" in memory.extra:
+            try:
+                if str(memory.extra["filter"].value) in NR7Y_FILTER_LIST:
+                    column_bit = int(memory.extra["filter"].value)
+            except (TypeError, ValueError):
+                pass
+
+        stored = None
+        if int(_mem_chan.freq) not in (0, 0xFFFFFFFF):
+            stored = (int(_mem_chan.modulation), int(_mem_chan.bandwidth))
+
+        # FMC reads as FM; an FM name written back leaves it FMC
+        if mod == 0 and stored is not None and stored[0] == NR7Y_MOD_FMC:
+            mod = NR7Y_MOD_FMC
+
         _mem_chan.modulation = mod
-        _mem_chan.bandwidth = 0 if bw is None else bw
+        _mem_chan.bandwidth = _nr7y_resolve_filter(mod, name_bit, column_bit,
+                                                   stored)
 
     # Extract a high-level memory object from the low-level memory map
     # This is called to populate a memory in the UI
@@ -1891,6 +2018,10 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
             mem.power = UVK5_POWER_LEVELS[2]
             mem.extra = RadioSettingGroup("Extra", "extra")
 
+            # First, so it is the first extra column, the closest CHIRP puts
+            # it to Mode
+            mem.extra.append(_nr7y_filter_setting(0))
+
             val = RadioSettingValueList(SET_OFF_ON_LIST)
             rs = RadioSetting("txLock", "TXLock", val)
             mem.extra.append(rs)
@@ -1903,9 +2034,10 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
             rs = RadioSetting("frev", "FreqRev", val)
             mem.extra.append(rs)
 
-            val = RadioSettingValueList(PTTID_LIST)
-            rs = RadioSetting("pttid", "PTTID", val)
-            mem.extra.append(rs)
+            if _NR7Y_BUILD["dtmf"]:
+                val = RadioSettingValueList(PTTID_LIST)
+                rs = RadioSetting("pttid", "PTTID", val)
+                mem.extra.append(rs)
 
             val = RadioSettingValueBoolean(False)
             rs = RadioSetting("dtmfdecode", "DTMF decode", val)
@@ -1957,8 +2089,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         # only works while every modulation has a narrow variant in valid_modes.
         # It does not: CHIRP has no NUSB string (chirp_common.MODES has NCW but
         # not NUSB), so the list is ragged and the stride runs off the end at
-        # index 5. An explicit table sidesteps it entirely, and lets the
-        # bandwidth bit stay meaningful for USB/CW instead of being pinned.
+        # index 5. An explicit table sidesteps it entirely. The bit itself is
+        # also shown, for every mode, in the Filter column below.
         modulation = int(_mem.modulation)
         bandwidth = int(_mem.bandwidth)
 
@@ -2009,6 +2141,11 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         mem.extra = RadioSettingGroup("Extra", "extra")
 
+        # Filter, first so it is the first extra column, the closest CHIRP
+        # puts it to Mode. Read after the mode table above, which may have
+        # reset an invalid record.
+        mem.extra.append(_nr7y_filter_setting(int(_mem.bandwidth)))
+
         # TXLock
         enc = list_def(_mem.txLock, SET_OFF_ON_LIST, 0)
         val = RadioSettingValueList(SET_OFF_ON_LIST, None, enc)
@@ -2038,8 +2175,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                    '* DOWW CODE : Send DWCODE when back to RX\n' + \
                    '* UP+DOWN Code : Send UPCODE and DWCODE\n' + \
                    '* APOLLO QUINDAR : Send beep at start and end of TX')
-
-        mem.extra.append(rs)
+        if _NR7Y_BUILD["dtmf"]:
+            mem.extra.append(rs)
 
         # DTMF DECODE
         val = RadioSettingValueBoolean(_mem.dtmf_decode)
@@ -2216,9 +2353,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 #                else:
 #                    _mem.password = int(element.value)
 
-            # Alarm mode
-            elif elname == "alarm_mode":
-                _mem.alarm_mode = int(element.value)
+            # RX audio noise gate
+            elif elname == "set_rxg":
+                _mem.set_rxg = int(element.value)
 
             # Reminding of end of talk
             elif elname == "roger_beep":
@@ -2510,21 +2647,12 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         _mem = self._memobj
 
 # add menu firmware with version and option display if version 3.0 and up
-        ValFirm = "Firmware : " + self.FIRMWARE_VERSION 
-        Compair1 = "F4HWN v5.0"  
-
-        if self.FIRMWARE_VERSION == "":
-            # No live radio, but the image carries the version the firmware
-            # stamped into EEPROM, so report that rather than nothing.
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                ValFirm = "Firmware : " + _img_version + " (from image)"
-            else:
-                ValFirm = "Firmware : Only when read from the radio "
-      
+        # Live: hello + 0xA160 stamp. No radio: the stamp the image carries.
+        _fw_label = self._firmware_label()
+        if _fw_label:
+            ValFirm = "Firmware : " + _fw_label
         else:
-            FIRMWARE_VERSION_RADIO = self.FIRMWARE_VERSION
-            ValFirm = ValFirm + " Fusion Edition"
+            ValFirm = "Firmware : Only when read from the radio "
   
         radio_firmware = RadioSettingGroup("radio_firmwarebasic", ValFirm)
 # add link for mise a jour information
@@ -2567,7 +2695,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         top.append(basic)
         top.append(advanced)
         top.append(keya)
-        top.append(dtmf)
+        if _NR7Y_BUILD["dtmf"]:
+            top.append(dtmf)
 #        if _mem.BUILD_OPTIONS.ENABLE_DTMF_CALLING:
 #            top.append(dtmfc)
         top.append(scanl)
@@ -2677,13 +2806,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                                         "Code Interval Time (ms)", val)
         code_int_setting.set_doc('Code interval time: How long to wait between each code sent (in milliseconds)')
 
-        tmpval = str(_mem.dtmf.local_code).upper().strip(
-                "\x00\xff\x20")
-        for i in tmpval:
-            if i in DTMF_CHARS_ID:
-                continue
-            tmpval = "103"
-            break
+        tmpval = _dtmf_code(_mem.dtmf.local_code, DTMF_CHARS_ID, 3, "123")
         val = RadioSettingValueString(3, 3, tmpval)
         val.set_charset(DTMF_CHARS_ID)
         ani_id_setting = \
@@ -2691,14 +2814,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                          "Local Code (3 chars 0-9 ABCD) (ANI ID)", val)
         ani_id_setting.set_doc('ANI ID: DTMF communication radio ID')
 
-        tmpval = str(_mem.dtmf.up_code).upper().strip(
-                "\x00\xff\x20")
-        for i in tmpval:
-            if i in DTMF_CHARS_UPDOWN or i == "":
-                continue
-            else:
-                tmpval = "123"
-                break
+        tmpval = _dtmf_code(_mem.dtmf.up_code, DTMF_CHARS_UPDOWN, 1, "12345")
         val = RadioSettingValueString(1, 16, tmpval)
         val.set_charset(DTMF_CHARS_UPDOWN)
         up_code_setting = \
@@ -2706,14 +2822,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                          "Up Code (1-16 chars 0-9 ABCD*#) (UPCode)", val)
         up_code_setting.set_doc('UPCode: DTMF code sent at the beginning of transmission')
 
-        tmpval = str(_mem.dtmf.down_code).upper().strip(
-                "\x00\xff\x20")
-        for i in tmpval:
-            if i in DTMF_CHARS_UPDOWN:
-                continue
-            else:
-                tmpval = "456"
-                break
+        tmpval = _dtmf_code(_mem.dtmf.down_code, DTMF_CHARS_UPDOWN, 1, "54321")
         val = RadioSettingValueString(1, 16, tmpval)
         val.set_charset(DTMF_CHARS_UPDOWN)
         dw_code_setting = \
@@ -3012,6 +3121,14 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                               '* CLEAN \n' + \
                               '* OPEN')
 
+        # Set_RxG f4hwn: anything but 0/1 reads as ON, as in the firmware
+        tmpsetrxg = list_def(_mem.set_rxg, SET_OFF_ON_LIST, 1)
+        val = RadioSettingValueList(SET_OFF_ON_LIST, SET_OFF_ON_LIST[tmpsetrxg])
+        SetRxGSetting = RadioSetting("set_rxg", "RX Noise Gate (SetRxG)", val)
+        SetRxGSetting.set_doc('SetRxG: RX audio noise gate\n' + \
+                              '* OFF \n' + \
+                              '* ON (always on while the FM compander is on)')
+
         # Set_KEY f4hwn
         tmpsetkey = list_def(_mem.set_key, SET_KEY_LIST, 0)
         val = RadioSettingValueList(SET_KEY_LIST, SET_KEY_LIST[tmpsetkey])
@@ -3227,10 +3344,6 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                                 '* CHINA : Chinese voice\n' + \
                                 '* ENGLISH : English voice')
 
-        tmpalarmmode = list_def(_mem.alarm_mode, ALARMMODE_LIST, 0)
-        val = RadioSettingValueList(ALARMMODE_LIST, None, tmpalarmmode)
-        alarm_setting = RadioSetting("alarm_mode", "Alarm Mode", val)
-
         # ----------------- Extra settings
 
        # Upload Advanced Settings checkbox
@@ -3393,15 +3506,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         # ----------------- Driver Info
 
-        if self.FIRMWARE_VERSION == "":
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                firmware = "%s  (recorded in this image, not read live)" % _img_version
-            else:
-                firmware = "To get the firmware version please download " \
-                           "the image from the radio first"
-        else:
-            firmware = self.FIRMWARE_VERSION
+        firmware = self._firmware_label() or \
+            "To get the firmware version please download " \
+            "the image from the radio first"
 
         append_label(roinfo,
                      "=" * 6 + " Firmware F4HWN " + "=" * 300, "=" * 300)
@@ -3688,8 +3795,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         append_label(help_group,"(H) = High TX power" , "Under each VFO" )
         append_label(help_group,"(M) = Medium TX power" , "Under each VFO" )
         append_label(help_group,"(Lx) = Low TX power, with x = level 1 to 5" , "Under each VFO" )
-        append_label(help_group,"(W) = Wide BF filter: 12.5kHz (WIDE)" , "Under each VFO" )
-        append_label(help_group,"(N) = Narrow BF filter: 6.25kHz (NARROW)" , "Under each VFO" )
+        append_label(help_group,"(W) = Wide filter (FM: 25kHz)" , "Under each VFO" )
+        append_label(help_group,"(N) = Narrow filter (FM: 12.5kHz)" , "Under each VFO" )
+        append_label(help_group,"(N+) = Narrow FM at 6.25kHz (SetNFM)" , "Under each VFO" )
 
         append_label(help_group,"" , "" )
 
@@ -3702,8 +3810,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         append_label(help_group,"(CT x) = RX CTCSS active, with x = value" , "Under each VFO" )
         append_label(help_group,"(DC x) = RX CTCSS active, with x = value" , "Under each VFO" )
         append_label(help_group,"(x.xxK) = no incrementation of the frequency" , "Under each VFO" )
-        append_label(help_group,"(WIDE) = Wide BF filter: 12.5kHz" , "Under each VFO" )
-        append_label(help_group,"(NAR) = Narrow BF filter: 6.25kHz" , "Under each VFO" )
+        append_label(help_group,"(WIDE) = Wide filter (FM: 25kHz)" , "Under each VFO" )
+        append_label(help_group,"(NAR) = Narrow filter (FM: 12.5kHz)" , "Under each VFO" )
+        append_label(help_group,"(NAR+) = Narrow FM at 6.25kHz (SetNFM)" , "Under each VFO" )
                
         append_label(help_group,"" , "" )
 
@@ -3736,7 +3845,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         append_label(help_group,"","" )
         append_label(help_group,"(4 FC) = long press: start the CTCSS & frequency scan " , "Same as long press " )
-        append_label(help_group,"(4 FC) = F then LONG press: toggle the RX filter bandwidth of the active VFO " , "FM/AM only: CW & USB have one filter " )
+        append_label(help_group,"(4 FC) = F then LONG press: toggle the RX filter bandwidth of the active VFO " , "Wide / narrow, in every mode " )
         append_label(help_group,"(4 FC) = short press: digit 4  "," " )
 
 
@@ -3850,9 +3959,11 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         basic.append(SetNFMSetting)
         basic.append(SetRxAFMSetting)
         basic.append(SetRxAAMSetting)
+        basic.append(SetRxGSetting)
         if _NR7Y_BUILD["rescue_ops"]:
             basic.append(SetKEYSetting)
-        basic.append(SetScnSetting)
+        if _NR7Y_BUILD["scan_faster"]:
+            basic.append(SetScnSetting)
         if _NR7Y_BUILD["rescue_ops"]:
             basic.append(SetMenuLockSetting)
 
@@ -3904,7 +4015,6 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         basic.append(rp_ste_setting)
         if _NR7Y_BUILD["voice"]:
             basic.append(voice_setting)
-        # ALARM is gone from F4HWN v6.2, so alarm_setting is not offered
 
         append_label(basic, "=" * 6 + " Radio state " + "=" * 300, "=" * 300)
 
@@ -3987,8 +4097,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         band = self._find_band(memory.freq)
 
         # ---- NR7Y: mode by table --------------------------------------------
-        # Upstream forced bandwidth = 1 for USB. USB and CW have a single filter
-        # on this firmware, so the bit is stored as wide - see _nr7y_apply_mode().
+        # Upstream forced bandwidth = 1 for USB. Here the bit is the channel's
+        # filter in every mode - see _nr7y_apply_mode(). It reads the record as
+        # stored, so it has to come before the frequency is written.
         self._nr7y_apply_mode(_mem_chan, memory)
 
         # frequency/offset
@@ -4130,10 +4241,11 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
     def _nr7y_upgrade_schema(self):
         """Bring a schema 1 image up to schema 2, in memory.
 
-        The firmware does not migrate this itself. On CW and USB records
-        the old NARROWEST flag in bit 6 becomes the filter bit, and bit 6 goes
-        back to being TX_LOCK, set on. Schema 1 is read-only - this module
-        never writes it back.
+        The firmware does not migrate this itself. On CW and USB records bit 6
+        goes back to being TX_LOCK, set on. The old NARROWEST flag it held is
+        dropped: a schema 1 image is always a pre-v2.0 layout, so
+        _nr7y_default_legacy_filters() sets those records' filter after this.
+        Schema 1 is read-only - this module never writes it back.
         """
         migrated = 0
 
@@ -4146,8 +4258,6 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
             if mod not in (2, 3):
                 continue
 
-            was_narrowest = int(record.txLock) & 1
-            record.bandwidth = was_narrowest
             record.txLock = 1
             migrated += 1
 
@@ -4189,6 +4299,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
     def _nr7y_convert_legacy_layout(self):
         """Bring an image without a CW block header into the v2.0 layout, in memory.
 
+        Returns True if it converted one, False if the image was already v2.0.
+
         This is the only migration path from v1.x: the firmware resets what it
         would misread and moves nothing. Valid macros go from 0x1C00 to the
         macro area, CW settings from 0xA140 to the CW block, key actions are
@@ -4199,7 +4311,7 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         raw = bytearray(self._mmap.get_packed())
         hdr = raw[NR7Y_CW_BLOCK_ADDR:NR7Y_CW_BLOCK_ADDR + 8]
         if _nr7y_cw_block_version(hdr):
-            return
+            return False
         raw += b"\xFF" * (MEM_SIZE - len(raw))
 
         schema = _nr7y_schema_from_image(raw)
@@ -4255,6 +4367,33 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         LOG.warning('Image predates the v2.0 CW storage layout and has been '
                     'converted (macros moved: %s). Upload it only to v2.0 or '
                     'later firmware.', moved or 'none')
+        return True
+
+    def _nr7y_default_legacy_filters(self):
+        """Give CW and USB channels from a pre-v2.0 image their v2.0 filter.
+
+        v1.4-v1.x ignored the filter bit on CW and USB records, so whatever it
+        holds there is noise, and pre-v1.4 kept its 2k choice in bit 6, which
+        _nr7y_upgrade_schema() has already handed back to TX_LOCK. Both start
+        at the firmware's default instead: CW narrow and USB wide.
+        FM and AM records keep their bit, which always meant what it means now.
+        """
+        counts = {NR7Y_MOD_CW: 0, NR7Y_MOD_USB: 0}
+
+        for record in list(self._memobj.channel) + list(self._memobj.vfo_channel):
+            try:
+                mod = int(record.modulation)
+            except Exception:
+                continue
+            # An erased record decodes to modulation 0xF and matches neither.
+            if mod not in counts:
+                continue
+            record.bandwidth = 1 if mod == NR7Y_MOD_CW else 0
+            counts[mod] += 1
+
+        LOG.warning('Pre-v2.0 image: %d CW channels set to the narrow filter '
+                    'and %d USB channels to wide.',
+                    counts[NR7Y_MOD_CW], counts[NR7Y_MOD_USB])
 
     def _nr7y_macro_header_valid(self):
         hdr = bytes(self._mmap[CW_MACRO_START:CW_MACRO_START + 6])
@@ -4262,11 +4401,15 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                 and hdr[5] == _NR7Y_CW_MACRO_SIZE)
 
     def process_mmap(self):
-        self._nr7y_convert_legacy_layout()
+        legacy = self._nr7y_convert_legacy_layout()
         super().process_mmap()
         self._check_schema_at_load()
         if self._nr7y_read_schema() < NR7Y_SCHEMA_CURRENT:
             self._nr7y_upgrade_schema()
+        # After the schema upgrade, which must not overwrite it. A second load
+        # sees the v2.0 header and leaves the filters alone.
+        if legacy:
+            self._nr7y_default_legacy_filters()
 
     # ------------------------------------------------------------------ key actions helper
 
@@ -4372,6 +4515,32 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         except Exception as e:
             LOG.error("CW hang time: %s", e)
 
+        # FMC hang time
+        try:
+            hang = self._cw_get("fmc_hang_10ms") * 10
+            rs_hang = RadioSetting("fmc_hang_ms", "FMC Hang Time (ms) (FMChng)",
+                                   RadioSettingValueInteger(_NR7Y_FMC_HANG_10MS_MIN * 10,
+                                                            _NR7Y_FMC_HANG_10MS_MAX * 10,
+                                                            hang, 10))
+            rs_hang.set_doc("FMC (keyed tone over FM): how long TX stays up after "
+                            "the last element (10-2500 ms in 10 ms steps, default 1500)")
+            cw.append(rs_hang)
+        except Exception as e:
+            LOG.error("FMC hang time: %s", e)
+
+        # CW decode display duration
+        try:
+            disp = self._cw_get("display")
+            rs_disp = RadioSetting("cw_display", "CW Decode Display Time (CWdisp)",
+                                   RadioSettingValueList(_NR7Y_CW_DISPLAY_OPTS,
+                                                         _NR7Y_CW_DISPLAY_OPTS[disp]))
+            rs_disp.set_doc("How long the decoded CW text of what you sent stays "
+                            "on screen after keying stops (default 1000 ms). "
+                            "Infinite keeps it until it is cleared or replaced.")
+            cw.append(rs_disp)
+        except Exception as e:
+            LOG.error("CW display time: %s", e)
+
         # Message Repeat Delay
         try:
             rd = self._cw_get("repeat_delay")
@@ -4393,6 +4562,21 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
             cw.append(rs_rg)
         except Exception as e:
             LOG.error("CW roger dits: %s", e)
+
+        # Proper Roger type
+        try:
+            rt = self._cw_get("roger_type")
+            rs_rt = RadioSetting("cw_roger_type", "Proper Roger Type (CWrtyp)",
+                                 RadioSettingValueList(_NR7Y_CW_ROGER_TYPES,
+                                                       _NR7Y_CW_ROGER_TYPES[rt]))
+            rs_rt.set_doc("What the PROPER ROGER key action sends. Normal: "
+                          "di-daaaah-dit (R). Stuttering: dit dit di-daaaah-dit "
+                          "(E E R). Skipping: dit dididit di-daaaah-dit (E S R). Each "
+                          "holds the dah for Proper Roger Dah dits, with 3 dits "
+                          "of space before it.")
+            cw.append(rs_rt)
+        except Exception as e:
+            LOG.error("CW roger type: %s", e)
 
         # Copy practice spacing (Farnsworth)
         try:
@@ -4584,8 +4768,16 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                 self._cw_set("repeat_delay", element.value)
             elif name == "cw_roger_dits":
                 self._cw_set("roger_dits", element.value)
+            elif name == "cw_roger_type":
+                self._cw_set("roger_type",
+                             _NR7Y_CW_ROGER_TYPES.index(str(element.value)))
             elif name == "cw_hang_ms":
                 self._cw_set("hang_10ms", int(element.value) // 10)
+            elif name == "fmc_hang_ms":
+                self._cw_set("fmc_hang_10ms", int(element.value) // 10)
+            elif name == "cw_display":
+                self._cw_set("display",
+                             _NR7Y_CW_DISPLAY_OPTS.index(str(element.value)))
             elif name == "cw_farnsworth_wpm":
                 idx = _NR7Y_CW_FARNSWORTH_OPTS.index(str(element.value))
                 self._cw_set("farnsworth_wpm",

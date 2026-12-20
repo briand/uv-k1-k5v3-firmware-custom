@@ -44,7 +44,7 @@
 
 static volatile uint32_t gGlobalSysTickCounter;
 
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_K5VIEWER)
 uint32_t SCHEDULER_GetTick10ms(void)
 {
     return gGlobalSysTickCounter;
@@ -155,7 +155,8 @@ void SysTick_Handler(void)
 
 #ifdef ENABLE_CW_MODULATOR
 	// CW TX display holdoff timer
-	DECREMENT_AND_TRIGGER(gCW_TxDisplayHoldoff_10ms, gUpdateDisplay);
+	if (gCW_TxDisplayHoldoff_10ms != CW_TX_DISPLAY_HOLDOFF_INFINITE)
+		DECREMENT_AND_TRIGGER(gCW_TxDisplayHoldoff_10ms, gUpdateDisplay);
 #endif
 
     DECREMENT(boot_counter_10ms);

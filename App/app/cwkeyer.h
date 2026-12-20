@@ -48,9 +48,37 @@ void CW_KeyerResetRuntime(void);
 // Optional: request reconfigure at next safe boundary (applied at gap or idle)
 void CW_KeyerReconfigure(bool enable);
 
-// Check keyer inputs before mode change: returns true if inputs valid, false to abort
+// CW_KeyerWanted: true when the TX VFO wants the keyer, CW or FMC with break-in on.
+// What to pass CW_KeyerReconfigure, and the gate for keyer-only features (macros,
+// roger). CW_PttIsKey: false in FMC's USB Port modes, where PTT stays the FM voice
+// PTT beside the paddle; true everywhere else the keyer runs, where PTT is a key.
+#ifdef ENABLE_FEAT_NR7Y_FMC
+bool CW_KeyerWanted(void);
+bool CW_PttIsKey(void);
+
+// Any key contact of the current input mode closed right now, read raw, without the
+// keyer FSMs or their debounce. FMC watches the wake press with it while the keyer
+// is held off, so the wake press never becomes an element.
+bool CW_KeyerAnyKeyDown(void);
+#else
+#include "radio.h"
+#define CW_KeyerWanted()  (gTxVfo->Modulation == MODULATION_CW)
+#define CW_PttIsKey()     true
+#endif
+
+typedef enum {
+	CW_KEYCHECK_OK = 0,    // inputs released: the mode can be used
+	CW_KEYCHECK_STUCK,     // a key input is held down
+	CW_KEYCHECK_USB_HOST,  // a USB port mode, but a host has the USB port
+} CW_KeyCheck_t;
+
+// Check keyer inputs before mode change; anything but CW_KEYCHECK_OK aborts it
 // new_mode: The CW_KeyInputType_t mode to validate
-bool CW_CheckKeyerInputs(uint8_t new_mode);
+CW_KeyCheck_t CW_CheckKeyerInputs(uint8_t new_mode);
+
+// Boot only, before the first CW_CheckKeyerInputs of a USB port mode: give a
+// host on the USB port the time to enumerate the radio, so the check sees it
+void CW_WaitForUsbHost(void);
 
 // Macro playback API
 // Start playback of macro (0-3). Sets playback active flag and loads macro.
@@ -81,8 +109,9 @@ void CW_ErrorBeep(void);
 // True while playback is sending CW_ErrorBeep's dit
 bool CW_PlaybackIsCue(void);
 
-// True when the paddle/bug keyer has no character or word in progress, i.e. the
-// operator has paused for at least a word gap
+// True when the paddle/bug keyer or the decoded straight key has no character or word
+// in progress, i.e. the operator has paused for at least a word gap, and no straight
+// key is held
 bool CW_KeyerIsIdle(void);
 
 // The playback element just keyed lost setup_ms to TX/sidetone setup before it was

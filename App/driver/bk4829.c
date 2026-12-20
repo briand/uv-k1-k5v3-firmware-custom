@@ -150,7 +150,9 @@ void BK4819_Init(void)
 
     BK4819_WriteRegister(0x40, 0x3516);
 
-#if 1
+#ifndef ENABLE_DTMF
+    // no DTMF decoding, so no detector coefficients
+#elif 1
     const uint8_t dtmf_coeffs[] = {111, 107, 103, 98, 80, 71, 58, 44, 65, 55, 37, 23, 228, 203, 181, 159};
     for (unsigned int i = 0; i < ARRAY_SIZE(dtmf_coeffs); i++)
         BK4819_WriteRegister(BK4819_REG_09, (i << 12) | dtmf_coeffs[i]);
@@ -708,6 +710,14 @@ void BK4819_SetFilterBandwidth(const BK4819_FilterBandwidth_t Bandwidth, const b
             val = 0x2058;
             break;
 
+        case BK4819_FILTER_BW_NARROWEST: // 2.0kHz RF, CW/USB narrow
+            // 0x0058 = (0b000 << 12) | (0b000 << 9) | (0b001 << 6) |
+            //          (0b01 << 4)  | (1 << 3)
+            //        = RF 2.0 kHz and weak-RF 2.0 kHz, the smallest codes the
+            //          chip has, AF Tx LPF2 2.5 kHz, 6.25k mode, FM gain 0 dB.
+            val = 0x0058;
+            break;
+
         case BK4819_FILTER_BW_AM:   // Stock AM preset
             // 0x345C = (0b011 << 12) | (0b010 << 9) | (0b001 << 6) |
             //          (0b01 << 4)  | (1 << 3)     | (1 << 2)
@@ -967,59 +977,21 @@ void BK4819_SetCompander(const unsigned int mode)
     // mode 1 .. TX
     // mode 2 .. RX
     // mode 3 .. TX and RX
+    //
+    // On the BK4829, REG_31<3> is the only compander control and its built-in
+    // settings match the BK4819 ones. REG_28/REG_29 are not compander
+    // registers here: they hold the RX/TX AF noise gate (<8> enable, <7:0>
+    // level) and the HPF1 filter (<11:9>): BK4819_SetCompander() leaves them
+    // untouched; REG_28<8> is managed by radio.c (SetRxG). radio.c passes
+    // mode 0 whenever the compander does not apply to the current direction
+    // (RX or TX).
 
     const uint16_t r31 = BK4819_ReadRegister(BK4819_REG_31);
 
     if (mode == 0)
-    {   // disable
         BK4819_WriteRegister(BK4819_REG_31, r31 & ~(1u << 3));
-        return;
-    }
-
-    // REG_29
-    //
-    // <15:14> 10 Compress (AF Tx) Ratio
-    //         00 = Disable
-    //         01 = 1.333:1
-    //         10 = 2:1
-    //         11 = 4:1
-    //
-    // <13:7>  86 Compress (AF Tx) 0 dB point (dB)
-    //
-    // <6:0>   64 Compress (AF Tx) noise point (dB)
-    //
-    const uint16_t compress_ratio    = (mode == 1 || mode >= 3) ? 2 : 0;  // 2:1
-    const uint16_t compress_0dB      = 86;
-    const uint16_t compress_noise_dB = 64;
-//  AB40  10 1010110 1000000
-    BK4819_WriteRegister(BK4819_REG_29, // (BK4819_ReadRegister(BK4819_REG_29) & ~(3u << 14)) | (compress_ratio << 14));
-        (compress_ratio    << 14) |
-        (compress_0dB      <<  7) |
-        (compress_noise_dB <<  0));
-
-    // REG_28
-    //
-    // <15:14> 01 Expander (AF Rx) Ratio
-    //         00 = Disable
-    //         01 = 1:2
-    //         10 = 1:3
-    //         11 = 1:4
-    //
-    // <13:7>  86 Expander (AF Rx) 0 dB point (dB)
-    //
-    // <6:0>   56 Expander (AF Rx) noise point (dB)
-    //
-    const uint16_t expand_ratio    = (mode >= 2) ? 1 : 0;   // 1:2
-    const uint16_t expand_0dB      = 86;
-    const uint16_t expand_noise_dB = 56;
-//  6B38  01 1010110 0111000
-    BK4819_WriteRegister(BK4819_REG_28, // (BK4819_ReadRegister(BK4819_REG_28) & ~(3u << 14)) | (expand_ratio << 14));
-        (expand_ratio    << 14) |
-        (expand_0dB      <<  7) |
-        (expand_noise_dB <<  0));
-
-    // enable
-    BK4819_WriteRegister(BK4819_REG_31, r31 | (1u << 3));
+    else
+        BK4819_WriteRegister(BK4819_REG_31, r31 | (1u << 3));
 }
 
 void BK4819_DisableVox(void)
@@ -1033,6 +1005,7 @@ void BK4819_DisableDTMF(void)
     BK4819_WriteRegister(BK4819_REG_24, 0);
 }
 
+#ifdef ENABLE_DTMF
 void BK4819_EnableDTMF(void)
 {
     // no idea what this does
@@ -1066,6 +1039,7 @@ void BK4819_EnableDTMF(void)
                       BK4819_REG_24_SELECT_DTMF       |
         (15u       << BK4819_REG_24_SHIFT_MAX_SYMBOLS));     // 0 ~ 15
 }
+#endif
 
 void BK4819_PrepareToPlayTone(bool bTuningGainSwitch)
 {
@@ -1358,6 +1332,7 @@ void BK4819_Conditional_RX_TurnOn_and_GPIO6_Enable(void)
     }
 }
 
+#ifdef ENABLE_DTMF
 void BK4819_EnterDTMF_TX(bool bLocalLoopback)
 {
     BK4819_EnableDTMF();
@@ -1373,6 +1348,7 @@ void BK4819_EnterDTMF_TX(bool bLocalLoopback)
     // TODO: Delete?
     BK4819_EnableTXLink();
 }
+#endif
 
 void BK4819_ExitDTMF_TX(bool bKeep)
 {
@@ -1400,6 +1376,7 @@ void BK4819_EnableTXLink(void)
         BK4819_REG_30_DISABLE_RX_DSP);
 }
 
+#ifdef ENABLE_DTMF
 void BK4819_PlayDTMF(char Code)
 {
 
@@ -1443,7 +1420,9 @@ void BK4819_PlayDTMF(char Code)
         BK4819_WriteRegister(BK4819_REG_72, (((uint32_t)pSelectedTone->tone2 * 103244) + 5000) / 10000);   // with rounding
     }
 }
+#endif
 
+#ifdef ENABLE_DTMF
 void BK4819_PlayDTMFString(const char *pString, bool bDelayFirst, uint16_t FirstCodePersistTime, uint16_t HashCodePersistTime, uint16_t CodePersistTime, uint16_t CodeInternalTime)
 {
     unsigned int i;
@@ -1468,6 +1447,7 @@ void BK4819_PlayDTMFString(const char *pString, bool bDelayFirst, uint16_t First
         SYSTEM_DelayMs(CodeInternalTime);
     }
 }
+#endif
 
 void BK4819_TransmitTone(bool bLocalLoopback, uint32_t Frequency)
 {
@@ -1770,10 +1750,12 @@ void BK4819_StopScan(void)
     BK4819_Disable();
 }
 
+#ifdef ENABLE_DTMF
 uint8_t BK4819_GetDTMF_5TONE_Code(void)
 {
     return (BK4819_ReadRegister(BK4819_REG_0B) >> 8) & 0x0F;
 }
+#endif
 
 uint8_t BK4819_GetCDCSSCodeType(void)
 {
@@ -1962,6 +1944,7 @@ void BK4819_SetScrambleFrequencyControlWord(uint32_t Frequency)
     BK4819_WriteRegister(BK4819_REG_71, scale_freq(Frequency));
 }
 
+#ifdef ENABLE_DTMF
 void BK4819_PlayDTMFEx(bool bLocalLoopback, char Code)
 {
     BK4819_EnableDTMF();
@@ -1983,3 +1966,4 @@ void BK4819_PlayDTMFEx(bool bLocalLoopback, char Code)
 
     BK4819_ExitTxMute();
 }
+#endif

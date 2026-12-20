@@ -59,6 +59,13 @@
     #include "driver/mb_flash.h"
     #include "ui/multiboot.h"
 #endif
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    #include "fw_assets.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    #include "apps/app_menu.h"
+    #include "apps/app_overlay.h"
+#endif
 #ifdef ENABLE_UART
     #include "driver/uart.h"
 #endif
@@ -103,6 +110,13 @@ void Main(void)
      * Calibration stays shared regardless of the selected bank. */
     PY25Q16_SetBankBase(MB_BankBase(MB_BootResolveState()));
 #endif
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    /* Fonts and menu texts come from the asset zone of the running slot.
+     * Screens drawn before this point (multiboot backup / state error) are
+     * blank: the assets of a freshly flashed firmware are written by UV Studio
+     * once it runs. */
+    FW_ASSETS_Init(MB_GetRunningSlot());
+#endif
 
     boot_counter_10ms = 250;   // 2.5 sec
 
@@ -119,8 +133,10 @@ void Main(void)
 
     // Not implementing authentic device checks
 
+#ifdef ENABLE_DTMF
     memset(gDTMF_String, '-', sizeof(gDTMF_String));
     gDTMF_String[sizeof(gDTMF_String) - 1] = 0;
+#endif
 
     BK4819_Init();
 
@@ -156,6 +172,15 @@ void Main(void)
     BATTERY_GetReadings(false);
 
     BOOT_Mode_t  BootMode = BOOT_GetMode();
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    /* Settle a run cut by switching the radio off inside an app now, before a
+     * boot mode or the multiboot selector: its config is committed, and the
+     * app starts again at the end of the boot, unless a key or PTT is held
+     * (EXIT, or a boot mode). */
+    const bool    AppKeyHeld    = KEYBOARD_Poll() != KEY_INVALID || GPIO_IsPttPressed();
+    const uint8_t AppResumeSlot = APP_ResumeOverlay();
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     /* Run before the welcome screen and the normal application UI. EXIT from
@@ -231,36 +256,55 @@ void Main(void)
     }
 
 #ifdef ENABLE_CW_MODULATOR
-    if(gF_LOCK)  // handkey mode at startup if in hidden menu tech mode
-    {
-    	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
-		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
-    }
-	// Check CW keyer inputs at startup - if stuck, fall back to handkey mode
-	else if (!CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT)) {
-		gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
-		gEeprom.CW_KEY_INPUT_MENU = 0;
-		gRequestSaveSettings = true;
-		CW_KeyerReconfigure(true);  // Force keyer to reinitialize with handkey mode
+    // Fall back to PTT handkey, for this boot only, when the saved key input can't
+    // be used: F-lock boot, no assets yet, a USB host on the port, or a stuck key.
+    CW_KeyCheck_t check = CW_KEYCHECK_OK;
+    bool useHandkey = gF_LOCK;
 
-		// Stuck keys detected - warn user and disable input mode
-		UI_DisplayReleasePaddle();
-		BACKLIGHT_TurnOn();
-		
-		for (int i = 0; i < 200; i++) {  // 200 iterations * 10ms = 2 seconds
-			// A button was pressed, stop showing the message
-			if (KEYBOARD_Poll() != KEY_INVALID) {
-				break;
-			}
-			boot_counter_10ms++;
-			SYSTEM_DelayMs(10);
-		}
-		gKeyReading0 = KEY_INVALID;
-		gKeyReading1 = KEY_INVALID;
-		gDebounceCounter = 0;
-	}
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    // A freshly flashed firmware has no assets yet: UV Studio writes them over
+    // serial or USB once the main loop runs. The port key inputs take those same
+    // pins (TRS: PA10, USART1 RX; USB: PA11/PA12), so leave them alone, without
+    // even checking them. Silent: there are no fonts to draw a message with, and
+    // it would only delay the install.
+    if (!FW_ASSETS_IsValid() &&
+        (gEeprom.CW_KEY_INPUT & (CW_KEY_FLAG_PORT_GROUND | CW_KEY_FLAG_USB_PORT)))
+        useHandkey = true;
+#endif
+
+    if (!useHandkey) {
+        // A host may still be enumerating the radio: give it the time, or the check
+        // would take the pins from under it and read its pull-downs as held paddles
+        if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT)
+            CW_WaitForUsbHost();
+        check = CW_CheckKeyerInputs(gEeprom.CW_KEY_INPUT);
+        useHandkey = (check != CW_KEYCHECK_OK);
+    }
+
+    if (useHandkey) {
+        gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY;
+        gEeprom.CW_KEY_INPUT_MENU = 0;  // never saved (gCW_KeyInputMenuSaved)
+        // Only a VFO that wants the keyer: otherwise it would take PTT from FM voice
+        CW_KeyerReconfigure(CW_KeyerWanted());
+    }
+
+    if (check != CW_KEYCHECK_OK) {
+        // Stuck keys or a USB host: tell the user
+        UI_DisplayReleasePaddle(check == CW_KEYCHECK_USB_HOST);
+        BACKLIGHT_TurnOn();
+
+        for (int i = 0; i < 200; i++) {  // 200 iterations * 10ms = 2 seconds
+            // A button was pressed, stop showing the message
+            if (KEYBOARD_Poll() != KEY_INVALID) {
+                break;
+            }
+            boot_counter_10ms++;
+            SYSTEM_DelayMs(10);
+        }
+        gKeyReading0 = KEY_INVALID;
+        gKeyReading1 = KEY_INVALID;
+        gDebounceCounter = 0;
+    }
 #endif
 
     if (!gChargingWithTypeC && gBatteryDisplayLevel == 0)
@@ -350,8 +394,10 @@ void Main(void)
     }
 
     #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
+        #ifdef ENABLE_SCAN_RANGES
         if (gEeprom.CURRENT_STATE == 2 || gEeprom.CURRENT_STATE == 5)
             CHFRSCANNER_ScanRange();
+        #endif
 
         switch (gEeprom.CURRENT_STATE) {
             case 1:
@@ -382,7 +428,31 @@ void Main(void)
                 break;
         }
     #endif
-        
+
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    // Back into the overlay app the radio was switched off in. Not on a new
+    // firmware whose assets are not written yet: UV Studio, which writes them
+    // right after the flash, waits for the main loop to answer it, and the
+    // app would draw blank text.
+    if (AppResumeSlot < APP_SLOT_COUNT && !AppKeyHeld && !gReducedService
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+        && FW_ASSETS_IsValid()
+#endif
+       )
+    {
+        // From the Apps menu, as if launched there: its EXIT comes back to it
+#ifdef ENABLE_CW_MODULATOR
+        CW_OverlayEnter();
+#endif
+        APP_MenuOpen(AppResumeSlot);
+#ifdef ENABLE_CW_MODULATOR
+        CW_OverlayExit();
+#endif
+        gUpdateStatus  = true;
+        gUpdateDisplay = true;
+    }
+#endif
+
     while (true) {
         APP_Update();
 

@@ -22,7 +22,6 @@ target_sources(App INTERFACE
     app/app.c
     app/chFrScanner.c
     app/common.c
-    app/dtmf.c
     app/generic.c
     app/main.c
     app/menu.c
@@ -65,6 +64,7 @@ macro(enable_feature feature)
 endmacro()
 
 # compile options (see README.md for descriptions)
+# HELLO_VERSION is used for UV Studio so cal dump works right
 
 if(ENABLE_FEAT_F4HWN)
     target_compile_definitions(App INTERFACE 
@@ -73,6 +73,8 @@ if(ENABLE_FEAT_F4HWN)
         "VERSION_STRING_1=\"${VERSION_STRING_1}\""
         "VERSION_STRING_2=\"${VERSION_STRING_2}\""
         "DISPLAY_VERSION_STRING_2=\"${DISPLAY_VERSION_STRING_2}\""
+        "BRASS_VERSION=\"${BRASS_VERSION}\""
+        "HELLO_VERSION_STRING=\"${HELLO_VERSION_STRING}\""
         "EDITION_STRING=\"${EDITION_STRING}\""
         ALERT_TOT=10
     )
@@ -160,6 +162,13 @@ enable_feature(ENABLE_TX1750)
 enable_feature(ENABLE_PWRON_PASSWORD
     ui/lock.c
 )
+# All DTMF: PTT ID, keypad DTMF on TX, the live decoder, the DTMF menus
+if(ENABLE_DTMF_CALLING AND NOT ENABLE_DTMF)
+    message(FATAL_ERROR "ENABLE_DTMF_CALLING needs ENABLE_DTMF")
+endif()
+enable_feature(ENABLE_DTMF
+    app/dtmf.c
+)
 enable_feature(ENABLE_DTMF_CALLING)
 enable_feature(ENABLE_FLASHLIGHT
     app/flashlight.c
@@ -176,7 +185,6 @@ enable_feature(ENABLE_CUSTOM_MENU_LAYOUT)
 enable_feature(ENABLE_KEEP_MEM_NAME)
 enable_feature(ENABLE_WIDE_RX)
 enable_feature(ENABLE_F_CAL_MENU)
-enable_feature(ENABLE_EXTRA_FILTER)
 enable_feature(ENABLE_CTCSS_TAIL_PHASE_SHIFT)
 enable_feature(ENABLE_BOOT_BEEPS)
 enable_feature(ENABLE_SHOW_CHARGE_LEVEL)
@@ -225,6 +233,20 @@ endif()
 enable_feature(ENABLE_FEAT_NR7Y_CPO_QSO
     app/cpoqso.c
 )
+# FMC: FM with the CW keyer on top, keying a tone over FM (requires CW)
+if(ENABLE_FEAT_NR7Y_FMC AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_FMC requires ENABLE_FEAT_NR7Y_CW")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_FMC)
+# Sidetone calibration sweep in code practice (key 9), test builds only:
+# ./compile-firmware.sh CW -DENABLE_CW_SIDETONE_SWEEP=ON
+if(ENABLE_CW_SIDETONE_SWEEP AND NOT ENABLE_FEAT_NR7Y_CPO)
+    message(FATAL_ERROR "ENABLE_CW_SIDETONE_SWEEP requires ENABLE_FEAT_NR7Y_CPO")
+endif()
+enable_feature(ENABLE_CW_SIDETONE_SWEEP
+    app/cwsweep.c
+)
+
 # Millis support
 enable_feature(ENABLE_MILLIS
     driver/millis.c
@@ -362,6 +384,24 @@ endif()
 enable_feature(ENABLE_FEAT_F4HWN_EXT_FLASH_RW)
 if(ENABLE_FEAT_F4HWN_EXT_FLASH_RW AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT)
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_EXT_FLASH_RW requires ENABLE_FEAT_F4HWN_MULTIBOOT (the 0x0738/0x073A/0x073C/0x073E UART commands live under multiboot).")
+endif()
+
+# Fonts, menu texts and QR codes live in a per-slot asset zone of the external
+# flash instead of the internal flash (see fw_assets.h). The running slot comes
+# from multiboot, and UV Studio writes the pack through its UART commands.
+enable_feature(ENABLE_FEAT_F4HWN_FW_ASSETS
+    fw_assets.c
+)
+if(ENABLE_FEAT_F4HWN_FW_ASSETS AND NOT (ENABLE_FEAT_F4HWN_MULTIBOOT AND (ENABLE_UART OR ENABLE_USB)))
+    message(FATAL_ERROR "ENABLE_FEAT_F4HWN_FW_ASSETS requires ENABLE_FEAT_F4HWN_MULTIBOOT (running slot, asset zones) and a serial link (ENABLE_UART or ENABLE_USB) to upload the assets.")
+endif()
+
+# Optional font selector and its alternative font assets.
+enable_feature(ENABLE_FEAT_F4HWN_SET_FNT
+    font_alt.c
+)
+if(ENABLE_FEAT_F4HWN_SET_FNT AND NOT ENABLE_FEAT_F4HWN_FW_ASSETS)
+    message(FATAL_ERROR "ENABLE_FEAT_F4HWN_SET_FNT requires ENABLE_FEAT_F4HWN_FW_ASSETS.")
 endif()
 
 enable_feature(ENABLE_FEAT_F4HWN_QRCODE)

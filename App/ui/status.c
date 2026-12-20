@@ -18,6 +18,12 @@
 
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#ifdef ENABLE_CW_MODULATOR
+#include "app/cwkeyer.h"
+#endif
+#ifdef ENABLE_CODE_PRACTICE
+#include "app/cpo.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
 #include "app/rxtx_log.h"
 #endif
@@ -33,6 +39,7 @@
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "functions.h"
+#include "fw_assets.h"
 #include "helper/battery.h"
 #include "misc.h"
 #include "radio.h"
@@ -62,6 +69,37 @@ static void convertTime(uint8_t *line, uint8_t type)
     UI_PrintStringSmallBufferNormal(str, line);
 }
 #endif
+#endif
+
+#ifdef ENABLE_CW_MODULATOR
+// The CW key input as up to three letters: the source (P = PTT button, T = TRS port,
+// S = side buttons, B = TRS port and buttons, U = USB port), H for handkey or I for
+// iambic, then R when the paddles are reversed. The letters are packed tighter than
+// the small font's usual pitch, with a narrow I, so "SIR" fits in 17 columns.
+static void DrawCwKeyInput(uint8_t *p)
+{
+    const uint8_t in = gEeprom.CW_KEY_INPUT;
+    const char code[3] = {
+        (in & CW_KEY_FLAG_USB_PORT)    ? 'U'
+      : (in & CW_KEY_FLAG_SIDE1)       ? ((in & CW_KEY_FLAG_PORT_RING) ? 'B' : 'S')
+      : (in & CW_KEY_FLAG_PORT_GROUND) ? 'T' : 'P',
+        (in & CW_KEY_FLAG_NO_KEYER)    ? 'H' : 'I',
+        (in & CW_KEY_FLAG_REVERSED)    ? 'R' : '\0',
+    };
+
+    for (uint8_t i = 0; i < 3 && code[i]; i++) {
+        if (code[i] == 'I') {
+            p[0] = 0x41;
+            p[1] = 0x7F;
+            p[2] = 0x41;
+            p += 4;
+        } else {
+            const char s[2] = {code[i], '\0'};
+            UI_PrintStringSmallBufferNormal(s, p - 1);  // it draws one column in
+            p += (code[i] == 'T') ? 6 : 7;              // T's last column is blank
+        }
+    }
+}
 #endif
 
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -117,11 +155,14 @@ void UI_DisplayStatus()
 
 #if defined(ENABLE_FEAT_F4HWN_RX_TX_TIMER) && !defined(ENABLE_FEAT_F4HWN_DEBUG)
     bool isTransmit = gCurrentFunction == FUNCTION_TRANSMIT;
+    bool showTimer = gSetting_set_tmr && (isTransmit || FUNCTION_IsRx());
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    if (!isRxTxLogScreen && gSetting_set_tmr && (isTransmit || FUNCTION_IsRx())) {
-#else
-    if (gSetting_set_tmr && (isTransmit || FUNCTION_IsRx())) {
+    showTimer = showTimer && !isRxTxLogScreen;
 #endif
+#ifdef ENABLE_CODE_PRACTICE
+    showTimer = showTimer && !gCW_CpoActive;  // practice never transmits, a TX/RX timer means nothing
+#endif
+    if (showTimer) {
         convertTime(line, !isTransmit);
         x += 35u;
     } else {
@@ -134,7 +175,7 @@ void UI_DisplayStatus()
 #ifdef ENABLE_NOAA
         // NOAA indicator
         if (!(gScanStateDir != SCAN_OFF || SCANNER_IsScanning()) && gIsNoaaMode) { // NOASS SCAN indicator
-            memcpy(line + x, BITMAP_NOAA, sizeof(BITMAP_NOAA));
+            FW_ASSETS_COPY(line + x, BITMAP_NOAA);
         }
         else
 #endif
@@ -143,10 +184,10 @@ void UI_DisplayStatus()
             const uint8_t bank = MB_GetActiveBank();
 
             if (bank < MB_BANK_COUNT) {
-                memcpy(line + x, gFontConfigBank[0], sizeof(gFontConfigBank[0]));
+                FW_ASSETS_COPY(line + x, gFontConfigBank[0]);
                 if (bank == 0u) {
-                    memcpy(line + x + sizeof(gFontConfigBank[0]),
-                           gFontConfigBank[1], sizeof(gFontConfigBank[0]));
+                    FW_ASSETS_COPY(line + x + sizeof(gFontConfigBank[0]),
+                                   gFontConfigBank[1]);
                 } else {
                     str[0] = (char)('0' + bank);
                     str[1] = '\0';
@@ -157,7 +198,7 @@ void UI_DisplayStatus()
 #else
         // Power Save indicator
         if (gCurrentFunction == FUNCTION_POWER_SAVE) {
-            memcpy(line + x, gFontPowerSave, sizeof(gFontPowerSave));
+            FW_ASSETS_COPY(line + x, gFontPowerSave);
         }
 #endif
     }
@@ -224,7 +265,7 @@ void UI_DisplayStatus()
 #endif
             }
             else {  // frequency mode
-                memcpy(line + x + 1, gFontS, sizeof(gFontS));
+                FW_ASSETS_COPY(line + x + 1, gFontS);
                 //UI_PrintStringSmallBufferNormal("S", line + x + 1);
             }
             x1 = x + 10;
@@ -251,7 +292,12 @@ void UI_DisplayStatus()
         #endif
 
         if (gScanStateDir == SCAN_OFF && !SCANNER_IsScanning()) {
-            if(!gAirCopyBootMode) {
+            // MO/DW/XB describe the receiver setup, which practice parks
+            if(!gAirCopyBootMode
+#ifdef ENABLE_CODE_PRACTICE
+               && !gCW_CpoActive
+#endif
+            ) {
                 uint8_t *const modeLine = line + x - 1u;
                 const void *src = NULL;
                 size_t sSize = 0;
@@ -273,9 +319,9 @@ void UI_DisplayStatus()
                             if (gEeprom.DUAL_WATCH == DUAL_WATCH_FULL)
                                 font = gFontFWR;
 #endif
-                            memcpy(modeLine + sOff, font[0], sizeof(font[0]));
-                            memcpy(modeLine + sOff + sizeof(font[0]),
-                                   font[xb ? 1u : 2u], sizeof(font[0]));
+                            FW_ASSETS_COPY(modeLine + sOff, font[0]);
+                            FW_ASSETS_COPY(modeLine + sOff + sizeof(font[0]),
+                                           font[xb ? 1u : 2u]);
                         } else {
                             src = gFontHold;
                             sOff = 1u;
@@ -288,7 +334,7 @@ void UI_DisplayStatus()
                 }
 
                 if (src != NULL)
-                    memcpy(modeLine + sOff, src, sSize);
+                    FW_ASSETS_Read(src, modeLine + sOff, sSize);
             }
         }
         x += 17u;
@@ -301,35 +347,58 @@ void UI_DisplayStatus()
 #if defined(ENABLE_VOX) || defined(ENABLE_CW_MODULATOR)
     // VOX / BK indicator — shared position
     #ifdef ENABLE_CW_MODULATOR
-    if (gCurrentVfo->Modulation == MODULATION_CW && gEeprom.CW_BREAKIN_ENABLE) {
-        memcpy(line + x, gFontBK, sizeof(gFontBK));
-        x1 = x + sizeof(gFontBK) + 1;
+    if ((gCurrentVfo->Modulation == MODULATION_CW || RADIO_IsFmc(gCurrentVfo->Modulation))
+        && gEeprom.CW_BREAKIN_ENABLE
+    #ifdef ENABLE_CODE_PRACTICE
+        && !gCW_CpoActive  // practice never sends RF, so BK would only confuse
+    #endif
+    ) {
+        // Two columns in, so it doesn't crowd the last digit of the TX/RX timer
+        FW_ASSETS_COPY(line + x + 2u, gFontBK);
+        x1 = x + 2u + sizeof(gFontBK) + 1u;
     } else
     #endif
     #ifdef ENABLE_VOX
     #ifdef ENABLE_CW_MODULATOR
-    if (gEeprom.VOX_SWITCH && gCurrentVfo->Modulation != MODULATION_CW) {
+    // FMC never runs mic VOX (RADIO_SetupRegisters enables it for FM only)
+    if (gEeprom.VOX_SWITCH && gCurrentVfo->Modulation != MODULATION_CW
+        && !RADIO_IsFmc(gCurrentVfo->Modulation)) {
     #else
     if (gEeprom.VOX_SWITCH) {
     #endif
-        memcpy(line + x, gFontVox, sizeof(gFontVox));
+        FW_ASSETS_COPY(line + x, gFontVox);
         x1 = x + sizeof(gFontVox) + 1u;
     }
     #endif
     x += sizeof(gFontVox) + 5u;  // gFontBK is the same width as gFontVox
 #endif
 
+#ifdef ENABLE_CW_MODULATOR
+    // In CW (and FMC with break-in) the keyer owns PTT, so the main PTT handler
+    // (and with it the Classic/OnePush distinction) never runs. Its slot shows the
+    // key input instead, starting two columns early since it can be 17 wide.
+    const bool showKeyInput = !gAirCopyBootMode && CW_KeyerWanted();
+    if (showKeyInput) {
+        DrawCwKeyInput(line + x - 2u);
+        x1 = x + 16u;
+    }
+#else
+    const bool showKeyInput = false;
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN
     // PTT indicator
-    if(!gAirCopyBootMode) {
+    if(!gAirCopyBootMode && !showKeyInput) {
         const void *src = gSetting_set_ptt_session
                         ? (const void *)gFontPttOnePush
                         : (const void *)gFontPttClassic;
 
-        memcpy(line + x, src, sizeof(gFontPttClassic));
+        FW_ASSETS_Read(src, line + x, sizeof(gFontPttClassic));
         x1 = x + sizeof(gFontPttClassic) + 1u;
     }
     x += sizeof(gFontPttClassic) + 5u;
+#else
+    (void)showKeyInput;
 #endif
 
     x = MAX(x1, 69u);
@@ -376,7 +445,7 @@ void UI_DisplayStatus()
 
     // Perform the memcpy if a source was selected
     if (src) {
-        memcpy(line + x + 1, src, size);
+        FW_ASSETS_Read(src, line + x + 1, size);
     }
 
     UI_DrawStatusBattery(line, str);
@@ -384,15 +453,17 @@ void UI_DisplayStatus()
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
     if (gScreenToDisplay == DISPLAY_MENU) {
         // "MENU" at category level, otherwise the uppercased category name.
-        const char *source = gMenuLevel == MENU_LEVEL_CAT
-                           ? "MENU"
-                           : CategoryNames[gMenuCategory];
-        char text[9];   // longest label ("Channels") + NUL
+        char text[sizeof(CategoryNames[0])];   // longest label ("Channels") + NUL
         uint8_t n = 0;
 
-        // & 0xDF uppercases letters and keeps the NUL (labels are letters only).
-        while ((text[n] = (char)(source[n] & 0xDFu)) != '\0')
-            n++;
+        if (gMenuLevel == MENU_LEVEL_CAT)
+            strcpy(text, "MENU");
+        else
+            FW_ASSETS_STRCPY(text, CategoryNames, gMenuCategory);
+
+        // & 0xDF uppercases letters (labels are letters only).
+        for (; text[n] != '\0'; n++)
+            text[n] = (char)(text[n] & 0xDFu);
 
         // Clear through the last pixel of the three-letter receiver-mode bitmap.
         memset(line, 0, 36u);

@@ -57,13 +57,13 @@ typedef enum POWER_OnDisplayMode_t POWER_OnDisplayMode_t;
 
 // for reference, from ui/menu.c:
 	// "PTT\nHandKey",
-	// "Port\nHandKey",
+	// "TRS\nHandKey",
 	// "Side Btn\nIambic",
 	// "Side Btn\nIambic\nReversed",
-	// "Port\nIambic",
-	// "Port\nIambic\nReversed",
-	// "Port+Btn\nIambic",
-	// "Port+Btn\nIambic\nReversed",
+	// "TRS\nIambic",
+	// "TRS\nIambic\nReversed",
+	// "TRS+Btn\nIambic",
+	// "TRS+Btn\nIambic\nReversed",
 	// "USB Port\nIambic",
 	// "USB Port\nIambic\nReversed",
 	// "USB Port\nHandKey",
@@ -98,6 +98,23 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_ROGER_DAH_DITS_MAX     20
 #define CW_ROGER_DAH_DITS_DEFAULT 9
 
+// Proper roger type (CWrtyp menu), the last CW settings byte. Every type leaves
+// 3 dits of space before its long dah (CW_ROGER_EXTRA_GAP_DITS).
+#define CW_ROGER_TYPE_NORMAL      0  // di-daaaah-dit (R)
+#define CW_ROGER_TYPE_STUTTERING  1  // dit dit di-daaaah-dit (E E R)
+#define CW_ROGER_TYPE_SKIPPING    2  // dit dididit di-daaaah-dit (E S R)
+#define CW_ROGER_TYPE_COUNT       3
+
+// How long the CW decode line stays on screen after keying stops (CWdisp menu).
+// The holdoff counts down in both the SysTick handler and CW_TimeSlice10ms, so
+// CW_DISPLAY_HOLDOFF_UNIT ticks of gCW_TxDisplayHoldoff_10ms last about 1 s.
+#define CW_DISPLAY_1S             0  // the original fixed timeout
+#define CW_DISPLAY_5S             1
+#define CW_DISPLAY_10S            2
+#define CW_DISPLAY_INFINITE       3  // never times out; explicit clears still apply
+#define CW_DISPLAY_COUNT          4
+#define CW_DISPLAY_HOLDOFF_UNIT   200
+
 // Sidetone level (CWvol menu): 0 = off; see CW_ApplySidetoneGain for the gain curve
 #define CW_SIDETONE_LEVEL_MAX     15
 #define CW_SIDETONE_LEVEL_DEFAULT 7
@@ -106,6 +123,13 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_HANG_10MS_MIN          1
 #define CW_HANG_10MS_MAX          200
 #define CW_HANG_10MS_DEFAULT      30
+
+// FMC hang time in 10 ms units (FMChng menu), longer than CW's because FMC's first
+// key press only keys the transmitter up. Max 250, not 255, so a blank byte (0xFF)
+// reads as the default.
+#define FMC_HANG_10MS_MIN         1
+#define FMC_HANG_10MS_MAX         250
+#define FMC_HANG_10MS_DEFAULT     150
 
 // Sidetone tone in 10s of Hz (CWfreq menu), 400-900 Hz in 50 Hz steps
 #define CW_TONE_MIN               40
@@ -118,8 +142,10 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 #define CW_KEY_WPM_MAX            60
 #define CW_KEY_WPM_DEFAULT        18
 
-// Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS)
-#define CW_SETTINGS_SIZE          16
+// Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS). The layout is the
+// same on every CW build: FMC's byte is always reserved, even with FMC off, so
+// turning FMC on or off never moves a setting.
+#define CW_SETTINGS_SIZE          20
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
@@ -404,6 +430,7 @@ typedef struct {
     char                  KILL_CODE[8];
     char                  REVIVE_CODE[8];
 #endif
+#ifdef ENABLE_DTMF
     char                  DTMF_UP_CODE[16];
 
     uint8_t               field57_0x6c;
@@ -429,6 +456,7 @@ typedef struct {
 #ifdef ENABLE_DTMF_CALLING
     bool                  PERMIT_REMOTE_KILL;
 #endif
+#endif // ENABLE_DTMF
     int16_t               BK4819_XTAL_FREQ_LOW;
 #ifdef ENABLE_NOAA
     bool              NOAA_AUTO_SCAN;
@@ -472,6 +500,10 @@ typedef struct {
 			uint8_t CW_HANG_10MS;             // break-in hang time in 10 ms units
 			uint8_t CW_FARNSWORTH_WPM;        // copy practice effective speed, 0 = keyer spacing
 			uint8_t CW_FARNSWORTH_AUTO;       // copy practice narrows and widens the spacing on its own
+			uint8_t CW_ROGER_TYPE;            // proper roger type, CW_ROGER_TYPE_*
+			uint8_t CW_DISPLAY_DURATION;      // CW decode line timeout, CW_DISPLAY_*
+			uint8_t CW_USB_GROUNDED;          // CWgnd: USB port ground tied to radio ground, skip pin precharge
+			uint8_t FMC_HANG_10MS;            // FMC hang time in 10 ms units (kept, unused, without FMC)
 			uint8_t CW_PRACTICE_NOISE;        // code practice plays live receive audio under the sidetone
 			uint8_t CW_PRACTICE_NOISE_LEVEL;  // its AF DAC gain, 0-15
 			uint8_t CW_QSO_DIFFICULTY;        // QSO drill, CW_QSO_EASY to CW_QSO_HARD
@@ -486,6 +518,12 @@ typedef struct {
 } EEPROM_Config_t;
 
 extern EEPROM_Config_t gEeprom;
+#ifdef ENABLE_CW_MODULATOR
+// CW_KEY_INPUT_MENU as the user last chose it (CWkin menu or key input popup).
+// Saved in place of gEeprom.CW_KEY_INPUT_MENU, so the handkey fallback forced
+// at boot (hidden menu, stuck key) only lasts until the next power cycle.
+extern uint8_t gCW_KeyInputMenuSaved;
+#endif
 
 typedef struct {
     FREQ_Config_t    rx;
@@ -503,7 +541,9 @@ typedef struct {
 #ifdef ENABLE_DTMF_CALLING
     uint8_t          dtmfDecodingEnable;
 #endif
+#ifdef ENABLE_DTMF
     PTT_ID_t         dtmfPttIdTxMode;
+#endif
 } ChannelScanDisplayInfo_t;
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
@@ -564,15 +604,19 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +0  'C','W','X'  signature
 //   +3  layout version
 //   +4  EEPROM schema (EEPROM_SCHEMA_*)
-//   +5  reserved (3)
-//   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140)
-//   +24 reserved for new gEeprom values (40)
+//   +5  one-time migrations still to run: a set bit is pending (erased = all)
+//   +6  reserved (2)
+//   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140);
+//       +22 is FMC_HANG_10MS, reserved on every CW build even with FMC off
+//   +28 reserved for new gEeprom values (36)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8
 #define CW_BLOCK_VERSION       1
 #define CW_BLOCK_OFF_VERSION   3
 #define CW_BLOCK_OFF_SCHEMA    4
+#define CW_BLOCK_OFF_PENDING   5
+#define CW_PENDING_RXG_ON      0x01  // v7 merge: SetRxG starts ON (see SETTINGS_InitCwBlock)
 #define CW_BLOCK_SCHEMA_ADDR   (CW_BLOCK_ADDR + CW_BLOCK_OFF_SCHEMA)
 #define CW_SETTINGS_ADDR       (CW_BLOCK_ADDR + 0x08)
 

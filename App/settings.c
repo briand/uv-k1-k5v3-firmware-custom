@@ -28,6 +28,9 @@
 #include "driver/bk1080.h"
 #include "driver/bk4819.h"
 #include "driver/py25q16.h"
+#ifdef ENABLE_FEAT_F4HWN_SET_FNT
+    #include "font.h"
+#endif
 #include "misc.h"
 #include "settings.h"
 #include "ui/menu.h"
@@ -36,6 +39,7 @@
 
 EEPROM_Config_t gEeprom = { 0 };
 
+#ifdef ENABLE_DTMF
 // Load a DTMF code from EEPROM, falling back to default_val if invalid.
 static void SETTINGS_LoadEepromDtmf(uint32_t addr, char *dest, size_t size, const char *default_val)
 {
@@ -52,6 +56,7 @@ static void SETTINGS_LoadEepromDtmf(uint32_t addr, char *dest, size_t size, cons
         strcpy(dest, default_val);
     }
 }
+#endif
 
 #ifdef ENABLE_CW_MODULATOR
 // Valid range and default of each CW settings byte, in EEPROM_Config_t order.
@@ -72,12 +77,18 @@ static const CW_SettingLimits_t s_cw_settings_limits[CW_SETTINGS_SIZE] = {
     { CW_HANG_10MS_MIN, CW_HANG_10MS_MAX, CW_HANG_10MS_DEFAULT },        // CW_HANG_10MS
     { 0, CW_KEY_WPM_MAX - 1, 0 },                                        // CW_FARNSWORTH_WPM (1 to MIN-1 read as 0)
     { 0, 1, 0 },                                                         // CW_FARNSWORTH_AUTO
+    { 0, CW_ROGER_TYPE_COUNT - 1, CW_ROGER_TYPE_NORMAL },                // CW_ROGER_TYPE
+    { 0, CW_DISPLAY_COUNT - 1, CW_DISPLAY_1S },                          // CW_DISPLAY_DURATION
+    { 0, 1, 0 },                                                         // CW_USB_GROUNDED
+    { FMC_HANG_10MS_MIN, FMC_HANG_10MS_MAX, FMC_HANG_10MS_DEFAULT },     // FMC_HANG_10MS
     { 0, 1, 0 },                                                         // CW_PRACTICE_NOISE
     { 0, CW_PRACTICE_NOISE_LEVEL_MAX, CW_PRACTICE_NOISE_LEVEL_DEFAULT }, // CW_PRACTICE_NOISE_LEVEL
     { 0, CW_QSO_DIFFICULTIES - 1, CW_QSO_EASY },                         // CW_QSO_DIFFICULTY
     { 1, CW_QSO_PILE_MAX, CW_QSO_PILE_DEFAULT },                         // CW_QSO_PILE
     { CW_CALL_LEN_MIN, CW_CALL_LEN_MAX, CW_CALL_LEN_DEFAULT },           // CW_CALL_LEN
 };
+
+uint8_t gCW_KeyInputMenuSaved;
 
 _Static_assert(offsetof(EEPROM_Config_t, CW_CALL_LEN) - offsetof(EEPROM_Config_t, CW_SETTINGS)
                == CW_SETTINGS_SIZE - 1, "CW settings fields don't match CW_SETTINGS_SIZE");
@@ -128,17 +139,34 @@ static void SETTINGS_InitCwBlock(void)
 
     const uint8_t version = hdr[CW_BLOCK_OFF_VERSION];
 
-    // Ours, or a newer layout: read what we understand, rewrite nothing
-    if (memcmp(hdr, CW_BLOCK_SIG, 3) == 0 && version != 0 && version != 0xFF)
-        return;
+    bool dirty = false;
 
-    ResetUnsignedKeyActions();
+    // No valid block yet: start one. Ours or a newer layout is kept as is.
+    if (memcmp(hdr, CW_BLOCK_SIG, 3) != 0 || version == 0 || version == 0xFF) {
+        ResetUnsignedKeyActions();
 
-    memset(hdr, 0xFF, sizeof(hdr));
-    memcpy(hdr, CW_BLOCK_SIG, 3);
-    hdr[CW_BLOCK_OFF_VERSION] = CW_BLOCK_VERSION;
-    hdr[CW_BLOCK_OFF_SCHEMA]  = EEPROM_SCHEMA_CURRENT;
-    PY25Q16_WriteBuffer(CW_BLOCK_ADDR, hdr, sizeof(hdr), false);
+        memset(hdr, 0xFF, sizeof(hdr));   // also leaves every migration pending
+        memcpy(hdr, CW_BLOCK_SIG, 3);
+        hdr[CW_BLOCK_OFF_VERSION] = CW_BLOCK_VERSION;
+        hdr[CW_BLOCK_OFF_SCHEMA]  = EEPROM_SCHEMA_CURRENT;
+        dirty = true;
+    }
+
+#ifdef ENABLE_FEAT_F4HWN_AUDIO
+    // 0x00A0C0 holds SetRxG since v7. Older firmware wrote 0 there but left
+    // the BK4829 RX noise gate on, so start ON once per bank. Brass keeps its
+    // own version string at 0x00A160 (tags and hashes), which upstream's
+    // "older than v7" test can't order, so the CW block tracks this instead.
+    if (hdr[CW_BLOCK_OFF_PENDING] & CW_PENDING_RXG_ON) {
+        const uint8_t rxg = 1;
+        PY25Q16_WriteBuffer(0x00A0C0, &rxg, 1, false);
+        hdr[CW_BLOCK_OFF_PENDING] &= (uint8_t)~CW_PENDING_RXG_ON;
+        dirty = true;
+    }
+#endif
+
+    if (dirty)
+        PY25Q16_WriteBuffer(CW_BLOCK_ADDR, hdr, sizeof(hdr), false);
 }
 #endif
 
@@ -156,24 +184,26 @@ void SETTINGS_InitEEPROM(void)
 
     //
     // Version check
-    // Read stored version from EEPROM and compare with VERSION_STRING_2
+    // Read stored version from EEPROM and compare with BRASS_VERSION (our release, not
+    // the Fusion version: a Brass-only release or a Fusion<->Brass swap must
+    // still count as a firmware change)
     // 
     {
         char storedVersion[16] = {0};
         PY25Q16_ReadBuffer(0x00A160, storedVersion, sizeof(storedVersion));
 
         // Compare with current version
-        if (strncmp(storedVersion, VERSION_STRING_2, sizeof(storedVersion)) != 0)
+        if (strncmp(storedVersion, BRASS_VERSION, sizeof(storedVersion)) != 0)
         {
             // Different version: new install or firmware update
 
             // 1. Write new version to EEPROM
             // Use sizeof(newVersion) - 1 to always leave room for null terminator.
-            // VERSION_STRING_2 > 15 chars can corrupt the flash sector (the write
+            // BRASS_VERSION > 15 chars can corrupt the flash sector (the write
             // programs the full 4K sector and an unterminated string leaves garbage
             // in adjacent bytes that aliases onto other settings on re-read).
             char newVersion[16] = {0};
-            strncpy(newVersion, VERSION_STRING_2, sizeof(newVersion) - 1);
+            strncpy(newVersion, BRASS_VERSION, sizeof(newVersion) - 1);
             PY25Q16_WriteBuffer(0x00A160, newVersion, sizeof(newVersion), false);
 
             // 2. Reset sensitive parameters (MENU_LOCK, etc.)
@@ -250,6 +280,26 @@ void SETTINGS_InitEEPROM(void)
                     buf[i] = dBmCorrTable[i];
                 PY25Q16_WriteBuffer(0x00A0B9, buf, 7, false);
             }
+
+#ifndef ENABLE_CW_MODULATOR   // Brass: SETTINGS_InitCwBlock()
+            // 6. 0x00A0C0 now holds SetRxG. Before v7 it held the unused
+            // alarm_mode byte (0 or 1), and another firmware may have left
+            // anything there: unless coming from v7 or later, start with the
+            // RX noise gate ON.
+            uint16_t ver_major = 0;
+            for (uint8_t i = 1; i < 4 && storedVersion[i] >= '0' && storedVersion[i] <= '9'; i++)
+                ver_major = ver_major * 10 + (storedVersion[i] - '0');
+
+            if (storedVersion[0] != 'v' || ver_major < 7)
+            {
+                uint8_t rxg = 0;
+                PY25Q16_ReadBuffer(0x00A0C0, &rxg, 1);
+                if (rxg != 1) {
+                    rxg = 1;
+                    PY25Q16_WriteBuffer(0x00A0C0, &rxg, 1, false);
+                }
+            }
+#endif
         }
     }
 
@@ -406,11 +456,15 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 
     // 0EA8..0EAF
     PY25Q16_ReadBuffer(0x00A0A8 + 0x18, Data, 8);
+    #ifdef ENABLE_FEAT_F4HWN_AUDIO
+        gSetting_set_rxg = (Data[0] < 2) ? Data[0] : true;
+    #endif
     gEeprom.ROGER                          = (Data[1] <  3) ? Data[1] : ROGER_MODE_OFF;
     gEeprom.REPEATER_TAIL_TONE_ELIMINATION = (Data[2] < 11) ? Data[2] : 0;
     gEeprom.TX_VFO                         = (Data[3] <  2) ? Data[3] : 0;
     gEeprom.BATTERY_TYPE                   = (Data[4] < BATTERY_TYPE_UNKNOWN) ? Data[4] : BATTERY_TYPE_1600_MAH;
 
+#ifdef ENABLE_DTMF
     // 0ED0..0ED7
     PY25Q16_ReadBuffer(0x00A0A8 + 0x40, Data, 8);
     gEeprom.DTMF_SIDE_TONE               = (Data[0] <   2) ? Data[0] : true;
@@ -448,6 +502,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 
     // 0F08..0F17
     SETTINGS_LoadEepromDtmf(0x00A0F8 + 0x28, gEeprom.DTMF_DOWN_CODE, sizeof(gEeprom.DTMF_DOWN_CODE), "54321");
+#endif // ENABLE_DTMF
 
     // 0F18..0F1F
     PY25Q16_ReadBuffer(0x00A130, Data, 8);
@@ -493,6 +548,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 	if (gEeprom.CW_FARNSWORTH_WPM < CW_FARNSWORTH_WPM_MIN)
 		gEeprom.CW_FARNSWORTH_WPM = 0;
 	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_menu_to_bitmap[gEeprom.CW_KEY_INPUT_MENU];
+	gCW_KeyInputMenuSaved = gEeprom.CW_KEY_INPUT_MENU;
 #endif
 
     // 0F40..0F47
@@ -516,7 +572,9 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #endif
 
     //gSetting_TX_EN             = (Data[7] & (1u << 0)) ? true : false;
+#ifdef ENABLE_DTMF
     gSetting_live_DTMF_decoder = !!(Data[7] & (1u << 1));
+#endif
     gSetting_battery_text      = (((Data[7] >> 2) & 3u) <= 2) ? (Data[7] >> 2) & 3 : 2;
     #ifdef ENABLE_AUDIO_BAR
         gSetting_mic_bar       = !!(Data[7] & (1u << 4));
@@ -620,7 +678,11 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         gSetting_set_tmr = ((Data[4] & 1) < 2) ? (Data[4] & 1): 0;
         */
 
-        int tmp = (Data[5] & 0xF0) >> 4;
+        const uint8_t display_settings = Data[5];
+        // Bit 5 is reserved and cleared by SETTINGS_SaveSettings().
+        // If it is set, the display settings byte is not initialized.
+        const bool display_settings_valid = (display_settings & 0x20u) == 0u;
+        int tmp = display_settings_valid ? (display_settings >> 4) : 0;
 
 #ifdef ENABLE_FEAT_F4HWN_INV
         gSetting_set_inv = (tmp >> 0) & 0x01;
@@ -630,10 +692,15 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         gSetting_set_lck = (Data[2] < SET_LCK_LEN) ? Data[2] : SET_LCK_KEYS;
         gSetting_set_met = (tmp >> 2) & 0x01;
         gSetting_set_gui = (tmp >> 3) & 0x01;
+#ifdef ENABLE_FEAT_F4HWN_SET_FNT
+        gSetting_set_fnt = (Data[3] < FONT_VARIANT_COUNT)
+                         ? Data[3]
+                         : FONT_VARIANT_DEFAULT;
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_CTR
-        int ctr_value = Data[5] & 0x0F;
-        gSetting_set_ctr = (ctr_value > 0 && ctr_value < 16) ? ctr_value : 10;
+        int ctr_value = display_settings & 0x0F;
+        gSetting_set_ctr = (display_settings_valid && ctr_value > 0 && ctr_value < 16) ? ctr_value : 10;
 #else
         gSetting_set_ctr = 10;
 #endif
@@ -833,6 +900,7 @@ bool SETTINGS_FetchChannelScanDisplayInfo(const uint16_t channel, ChannelScanDis
             break;
     }
 
+#ifdef ENABLE_DTMF
     if (raw.data[5] == 0xFF)
     {
 #ifdef ENABLE_DTMF_CALLING
@@ -848,6 +916,7 @@ bool SETTINGS_FetchChannelScanDisplayInfo(const uint16_t channel, ChannelScanDis
         const uint8_t pttId = (raw.data[5] >> 1) & 7u;
         info->dtmfPttIdTxMode = pttId < ARRAY_SIZE(gSubMenu_PTT_ID) ? pttId : PTT_ID_OFF;
     }
+#endif
 
     return true;
 }
@@ -871,7 +940,9 @@ void SETTINGS_ApplyChannelScanDisplayInfo(VFO_Info_t *vfo, uint16_t channel, con
 #ifdef ENABLE_DTMF_CALLING
     vfo->DTMF_DECODING_ENABLE = info->dtmfDecodingEnable;
 #endif
+#ifdef ENABLE_DTMF
     vfo->DTMF_PTT_ID_TX_MODE = info->dtmfPttIdTxMode;
+#endif
 
     if (!vfo->FrequencyReverse)
     {
@@ -963,6 +1034,10 @@ void SETTINGS_FactoryReset(bool bIsAll)
 
     // Keep RAM consistent with the persisted defaults.
     gEeprom.SET_NAV = false;
+    #ifdef ENABLE_FEAT_F4HWN_SET_FNT
+        if (bIsAll)
+            gSetting_set_fnt = FONT_VARIANT_DEFAULT;
+    #endif
     #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
         gEeprom.MENU_LOCK = 0;
     #endif
@@ -1185,12 +1260,16 @@ void SETTINGS_SaveSettings(void)
 
     // 0x0EA8
     State = SecBuf + 0x18;
-    State[0] = false;
+    #ifdef ENABLE_FEAT_F4HWN_AUDIO
+        State[0] = gSetting_set_rxg;
+    #endif
+    // Without ENABLE_FEAT_F4HWN_AUDIO, State[0] (SetRxG) is kept as read from flash
     State[1] = gEeprom.ROGER;
     State[2] = gEeprom.REPEATER_TAIL_TONE_ELIMINATION;
     State[3] = gEeprom.TX_VFO;
     State[4] = gEeprom.BATTERY_TYPE;
 
+#ifdef ENABLE_DTMF
     // 0x0ED0
     State = SecBuf + 0x40;
     State[0] = gEeprom.DTMF_SIDE_TONE;
@@ -1211,6 +1290,7 @@ void SETTINGS_SaveSettings(void)
 #ifdef ENABLE_DTMF_CALLING
     State[2] = gEeprom.PERMIT_REMOTE_KILL;
 #endif
+#endif // ENABLE_DTMF: without it, the DTMF bytes go back as read
 
     PY25Q16_WriteBuffer(0x00A0A8, SecBuf, 0x50, false);
 
@@ -1237,7 +1317,14 @@ void SETTINGS_SaveSettings(void)
     PY25Q16_WriteBuffer(0x00A130, SecBuf, 0x08, false);
 
 #ifdef ENABLE_CW_MODULATOR
-    PY25Q16_WriteBuffer(CW_SETTINGS_ADDR, gEeprom.CW_SETTINGS, CW_SETTINGS_SIZE, false);
+    {
+        // the key input the user chose, not a boot-time handkey fallback
+        uint8_t cw[CW_SETTINGS_SIZE];
+        memcpy(cw, gEeprom.CW_SETTINGS, sizeof(cw));
+        cw[offsetof(EEPROM_Config_t, CW_KEY_INPUT_MENU) - offsetof(EEPROM_Config_t, CW_SETTINGS)] =
+            gCW_KeyInputMenuSaved;
+        PY25Q16_WriteBuffer(CW_SETTINGS_ADDR, cw, sizeof(cw), false);
+    }
 #endif
     // ---------------------
     // 0f40 - 0f48
@@ -1265,7 +1352,9 @@ void SETTINGS_SaveSettings(void)
 #endif
 
     //if (!gSetting_TX_EN)             State[7] &= ~(1u << 0);
+#ifdef ENABLE_DTMF
     if (!gSetting_live_DTMF_decoder) State[7] &= ~(1u << 1);
+#endif
     State[7] = (State[7] & ~(3u << 2)) | ((gSetting_battery_text & 3u) << 2);
     #ifdef ENABLE_AUDIO_BAR
         if (!gSetting_mic_bar)           State[7] &= ~(1u << 4);
@@ -1314,6 +1403,9 @@ void SETTINGS_SaveSettings(void)
             (gSetting_set_gui << 3);
 
     State[2] = gSetting_set_lck;
+#ifdef ENABLE_FEAT_F4HWN_SET_FNT
+    State[3] = gSetting_set_fnt;
+#endif
     State[5] = ((tmp << 4) | (gSetting_set_ctr & 0x0F));
     State[6] = ((gSetting_set_tot << 4) | (gSetting_set_eot & 0x0F));
     uint8_t set_ptt_scn_sav = gSetting_set_ptt & 0x01;
@@ -1367,39 +1459,40 @@ void SETTINGS_SaveChannel(uint16_t Channel, uint8_t VFO, const VFO_Info_t *pVFO,
             uint8_t _8[8];
             uint32_t _32[2];
         } State_t;
-        
-        State_t *State;
 
-        uint8_t Buf[0x10];
+        State_t State[2];
+        _Static_assert(sizeof(State) == 0x10, "16-byte channel record");
 
-        State = (State_t *)Buf;
-        State -> _32[0] = pVFO->freq_config_RX.Frequency;
-        State -> _32[1] = pVFO->TX_OFFSET_FREQUENCY;
+        State[0]._32[0] = pVFO->freq_config_RX.Frequency;
+        State[0]._32[1] = pVFO->TX_OFFSET_FREQUENCY;
 
-        State = (State_t *)(Buf + 0x8);
-        State -> _8[0] =  pVFO->freq_config_RX.Code;
-        State -> _8[1] =  pVFO->freq_config_TX.Code;
-        State -> _8[2] = (pVFO->freq_config_TX.CodeType << 4) | pVFO->freq_config_RX.CodeType;
-        State -> _8[3] = (pVFO->Modulation << 4) | pVFO->TX_OFFSET_FREQUENCY_DIRECTION;
-        State -> _8[4] = 0
+        State[1]._8[0] =  pVFO->freq_config_RX.Code;
+        State[1]._8[1] =  pVFO->freq_config_TX.Code;
+        State[1]._8[2] = (pVFO->freq_config_TX.CodeType << 4) | pVFO->freq_config_RX.CodeType;
+        State[1]._8[3] = (pVFO->Modulation << 4) | pVFO->TX_OFFSET_FREQUENCY_DIRECTION;
+        State[1]._8[4] = 0
             | ((pVFO->TX_LOCK & 1u)    << 6)
             | (pVFO->BUSY_CHANNEL_LOCK << 5)
             | (pVFO->OUTPUT_POWER      << 2)
             | ((pVFO->CHANNEL_BANDWIDTH & 1u) << 1)
             | (pVFO->FrequencyReverse  << 0);
-        State -> _8[5] = ((pVFO->DTMF_PTT_ID_TX_MODE & 7u) << 1)
+#ifdef ENABLE_DTMF
+        State[1]._8[5] = ((pVFO->DTMF_PTT_ID_TX_MODE & 7u) << 1)
 #ifdef ENABLE_DTMF_CALLING
             | ((pVFO->DTMF_DECODING_ENABLE & 1u) << 0)
 #endif
         ;
-        State -> _8[6] =  pVFO->STEP_SETTING;
-#ifdef ENABLE_FEAT_F4HWN
-        State -> _8[7] =  0;
 #else
-        State -> _8[7] =  pVFO->SCRAMBLING_TYPE;
+        State[1]._8[5] = 0;  // PTT ID off
+#endif
+        State[1]._8[6] =  pVFO->STEP_SETTING;
+#ifdef ENABLE_FEAT_F4HWN
+        State[1]._8[7] =  0;
+#else
+        State[1]._8[7] =  pVFO->SCRAMBLING_TYPE;
 #endif
 
-        PY25Q16_WriteBuffer(OffsetVFO, Buf, 0x10, false);
+        PY25Q16_WriteBuffer(OffsetVFO, State, sizeof(State), false);
 
         SETTINGS_UpdateChannel(Channel, pVFO, true);
 
@@ -1495,9 +1588,24 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
     void SETTINGS_WriteCurrentVol(void)
     {
         uint8_t State[8];
+        uint8_t Gain = gEeprom.VOLUME_GAIN;
+
+    #ifdef ENABLE_FEAT_F4HWN
+        // VOLUME_GAIN lives in the calibration sector (shared by every
+        // multiboot slot). Store the user's volume, never the temporary 0
+        // that ACTION_Mute puts in VOLUME_GAIN. Otherwise a save while muted
+        // boots the radio at 0 (VOLUME_GAIN_BACKUP is loaded from this
+        // byte), and the save after unmuting sets bits again, which erases
+        // and rewrites the whole calibration sector. A nonzero gain while
+        // muted means SetVol was used during mute: take that as the new volume.
+        if (!gMute || Gain != 0)
+            gEeprom.VOLUME_GAIN_BACKUP = Gain;
+        Gain = gEeprom.VOLUME_GAIN_BACKUP;
+    #endif
+
         // 0x1F88
         PY25Q16_ReadBuffer(0x010000 + 0x188, State, sizeof(State));
-        State[6] = gEeprom.VOLUME_GAIN;
+        State[6] = Gain;
         PY25Q16_WriteBuffer(0x010000 + 0x188, State, sizeof(State), false);
     }
 #endif

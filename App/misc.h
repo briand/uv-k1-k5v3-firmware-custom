@@ -93,7 +93,9 @@ extern const uint8_t        vfo_state_resume_countdown_500ms;
 extern const uint8_t         menu_timeout_500ms;
 extern const uint16_t        menu_timeout_long_500ms;
 
+#ifdef ENABLE_DTMF
 extern const uint8_t         DTMF_RX_live_timeout_500ms;
+#endif
 #ifdef ENABLE_DTMF_CALLING
 extern const uint8_t         DTMF_RX_timeout_500ms;
 extern const uint8_t         DTMF_decode_ring_countdown_500ms;
@@ -205,9 +207,13 @@ extern enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
     extern uint8_t            gSetting_set_lck;
     extern bool               gSetting_set_met;
     extern bool               gSetting_set_gui;
+    #ifdef ENABLE_FEAT_F4HWN_SET_FNT
+        extern uint8_t        gSetting_set_fnt;
+    #endif
     #ifdef ENABLE_FEAT_F4HWN_AUDIO
         extern uint8_t            gSetting_set_audio_fm;
         extern uint8_t            gSetting_set_audio_am;
+        extern bool               gSetting_set_rxg;
     #endif
     #ifdef ENABLE_FEAT_F4HWN_NARROWER
         extern bool               gSetting_set_nfm;
@@ -235,7 +241,9 @@ extern enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
 #ifdef ENABLE_AUDIO_BAR
     extern bool              gSetting_mic_bar;
 #endif
+#ifdef ENABLE_DTMF
 extern bool                  gSetting_live_DTMF_decoder;
+#endif
 extern uint8_t               gSetting_battery_text;
 
 extern bool                  gMonitor;
@@ -480,8 +488,8 @@ extern volatile uint8_t      boot_counter_10ms;
     extern uint8_t               gPttOnePushCounter;
     extern uint32_t              gBlinkCounter;
 
-    extern uint16_t gVfoSaveCountdown_10ms;
-    extern bool gScheduleVfoSave;
+    extern volatile uint16_t gVfoSaveCountdown_10ms;
+    extern volatile bool gScheduleVfoSave;
     extern bool gVfoStateChanged;
 
     extern char gListName[MR_CHANNELS_LIST][4];
@@ -502,11 +510,20 @@ static inline bool SerialConfigInProgress() { return gSerialConfigCountDown_500m
 	} CW_State_t;
 
 	extern volatile CW_State_t            gCW_State;
+
+	// True while the keyer has FMC's transmitter: outside CW, gCW_State only leaves
+	// CW_INACTIVE for keyed FMC. Always false in builds without FMC.
+	#ifdef ENABLE_FEAT_NR7Y_FMC
+	#define CW_FmcKeyed()  (gCW_State != CW_INACTIVE)
+	#else
+	#define CW_FmcKeyed()  false
+	#endif
 	extern volatile bool                  gCW_KeyerUsingSD1;
 	extern volatile bool				  gCW_KeyerManagesPtt;
 	extern volatile bool                  gCW_CrossMode;
     extern volatile uint32_t     gCW_SuspendCounter_1ms;
 	extern volatile uint16_t      gCW_TxDisplayHoldoff_10ms;
+	#define CW_TX_DISPLAY_HOLDOFF_INFINITE UINT16_MAX  // never counts down
 
 	// CW macro/keyer state used by app loop
 	extern bool                  gCW_Recording;

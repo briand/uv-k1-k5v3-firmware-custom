@@ -23,6 +23,7 @@
 #ifdef ENABLE_CW_MODULATOR
 	#include "app/cwmacro.h"
 	#include "app/cwhardware.h"
+	#include "app/cwapp.h"
 #endif
 #include "app/dtmf.h"
 #if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG) && defined(ENABLE_FMRADIO_EMBEDDED)
@@ -43,6 +44,7 @@
     #include "driver/mb_flash.h"
     #include "ui/multiboot.h"
 #endif
+#include "font.h"
 #include "frequencies.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
     #include "functions.h"
@@ -154,7 +156,7 @@ static void MENU_SaveScanMixEditor(void)
 }
 
 #ifdef ENABLE_CW_MODULATOR
-bool gCwKeyInputCheckFailed = false;
+uint8_t gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
 bool gCwNoKeyerError = false;
 #endif
 
@@ -344,8 +346,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 
         case MENU_W_N:
             //*pMin = 0;
-            // CW and USB have one filter, shown as the only choice
-            *pMax = RADIO_HasFilterChoice(gTxVfo) ? ARRAY_SIZE(gSubMenu_W_N) - 1 : 0;
+            *pMax = BANDWIDTH_NARROW;
             break;
 
         case MENU_RESET:
@@ -370,7 +371,9 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_DCD:
 #endif
+#ifdef ENABLE_DTMF
         case MENU_D_LIVE_DEC:
+#endif
         #ifdef ENABLE_NOAA
             case MENU_NOAA_S:
         #endif
@@ -435,6 +438,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = SCAN_LIST_MODE_ALL;
             break;
 
+#ifdef ENABLE_DTMF
         case MENU_PTT_ID:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_PTT_ID) - 1;
@@ -444,6 +448,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMin = 3;
             *pMax = 99;
             break;
+#endif
 
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_LIST:
@@ -515,7 +520,13 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			*pMax = CW_ROGER_DAH_DITS_MAX;
 			break;
 
+		case MENU_CW_ROGER_TYPE:
+			*pMin = 0;
+			*pMax = CW_ROGER_TYPE_COUNT - 1;
+			break;
+
 		case MENU_CW_BKIN:
+		case MENU_CW_GND:
 			*pMin = 0;  // off
 			*pMax = 1;  // on
 			break;
@@ -523,6 +534,18 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 		case MENU_CW_HANG:
 			*pMin = CW_HANG_10MS_MIN;  // 10 ms steps
 			*pMax = CW_HANG_10MS_MAX;
+			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			*pMin = FMC_HANG_10MS_MIN;  // 10 ms steps
+			*pMax = FMC_HANG_10MS_MAX;
+			break;
+#endif
+
+		case MENU_CW_DISPLAY:
+			*pMin = 0;
+			*pMax = CW_DISPLAY_COUNT - 1;
 			break;
 
 #endif
@@ -550,6 +573,11 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
                 *pMax = 0;
             else
                 *pMax = ARRAY_SIZE(gSubMenu_SET_AUD_FM) - 1;
+            break;
+        case MENU_SET_RXG:
+            // forced ON by the RX expander: ON is the only choice
+            *pMin = RADIO_IsRxCompanderOn(gTxVfo) ? 1 : 0;
+            *pMax = ARRAY_SIZE(gSubMenu_OFF_ON) - 1;
             break;
         #endif
         #ifdef ENABLE_FEAT_F4HWN_NARROWER
@@ -701,11 +729,8 @@ void MENU_AcceptSetting(void)
             return;
 
         case MENU_W_N:
-            // leave the bit alone where it does nothing, so FM and AM keep their width
-            if (RADIO_HasFilterChoice(gTxVfo)) {
-                gTxVfo->CHANNEL_BANDWIDTH = gSubMenuSelection;
-                gRequestSaveChannel       = 1;
-            }
+            gTxVfo->CHANNEL_BANDWIDTH = gSubMenuSelection;
+            gRequestSaveChannel       = 1;
             return;
 
 #ifndef ENABLE_FEAT_F4HWN
@@ -853,6 +878,7 @@ void MENU_AcceptSetting(void)
             gEeprom.SCAN_LIST_ENABLED = gSubMenuSelection;
             break;
 
+#ifdef ENABLE_DTMF
         case MENU_D_PRE:
             gEeprom.DTMF_PRELOAD_TIME = gSubMenuSelection * 10;
             break;
@@ -879,6 +905,7 @@ void MENU_AcceptSetting(void)
             gFlagReconfigureVfos     = true;
             gUpdateStatus            = true;
             break;
+#endif // ENABLE_DTMF
 
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_LIST:
@@ -902,6 +929,9 @@ void MENU_AcceptSetting(void)
             break;
 
         case MENU_AM:
+            // A new modulation starts at its own default filter
+            if (gTxVfo->Modulation != gSubMenuSelection)
+                gTxVfo->CHANNEL_BANDWIDTH = RADIO_DefaultBandwidth(gSubMenuSelection);
             gTxVfo->Modulation     = gSubMenuSelection;
             gRequestSaveChannel = 1;
             return;
@@ -1027,6 +1057,11 @@ void MENU_AcceptSetting(void)
 
             RADIO_SetModulation(gTxVfo->Modulation);
             break;
+        case MENU_SET_RXG:
+            if (!RADIO_IsRxCompanderOn(gTxVfo))   // forced ON: keep the user choice
+                gSetting_set_rxg = gSubMenuSelection;
+            RADIO_SetModulation(gTxVfo->Modulation);
+            break;
         #endif
         #ifdef ENABLE_FEAT_F4HWN_NARROWER
             case MENU_SET_NFM:
@@ -1070,11 +1105,25 @@ void MENU_AcceptSetting(void)
 			break;
 
 		case MENU_CW_BKIN:
-			gEeprom.CW_BREAKIN_ENABLE = gSubMenuSelection;  // 0=off, 1=on
+			CW_SetBreakIn(gSubMenuSelection);  // 0=off, 1=on
+			break;
+
+		case MENU_CW_GND:
+			gEeprom.CW_USB_GROUNDED = gSubMenuSelection;  // 0=off, 1=on
 			break;
 
 		case MENU_CW_HANG:
 			gEeprom.CW_HANG_10MS = gSubMenuSelection;
+			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gEeprom.FMC_HANG_10MS = gSubMenuSelection;
+			break;
+#endif
+
+		case MENU_CW_DISPLAY:
+			gEeprom.CW_DISPLAY_DURATION = gSubMenuSelection;
 			break;
 
 		case MENU_CW_KEY_INPUT:
@@ -1082,18 +1131,19 @@ void MENU_AcceptSetting(void)
 			{
 				uint8_t new_mode = CW_KEY_INPUT_menu_to_bitmap[gSubMenuSelection];
 				// Validate key inputs before accepting
-				if (!CW_CheckKeyerInputs(new_mode)) {
-					// Validation failed - keys stuck
-					gCwKeyInputCheckFailed = true;
-					gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_HANDKEY; // Revert to safe default
-					gEeprom.CW_KEY_INPUT_MENU = 0;
+				const CW_KeyCheck_t check = CW_CheckKeyerInputs(new_mode);
+				if (check != CW_KEYCHECK_OK) {
+					// Keys stuck on the new input, or a USB host has the port: drop the
+					// change, keep the current one
+					gCwKeyInputCheckFailed = check;
+					gSubMenuSelection = gEeprom.CW_KEY_INPUT_MENU;
 					gRequestDisplayScreen = DISPLAY_MENU;
-				} else 
-				{
-					gCwKeyInputCheckFailed = false;
-					gEeprom.CW_KEY_INPUT = new_mode;
-					gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+					break;
 				}
+				gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
+				gEeprom.CW_KEY_INPUT = new_mode;
+				gEeprom.CW_KEY_INPUT_MENU = gSubMenuSelection;
+				gCW_KeyInputMenuSaved = gSubMenuSelection;
 			}
 			gFlagReconfigureVfos = true;  // Reconfigure VFOs to apply new key input settings
 			break;
@@ -1106,7 +1156,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 1, user selected "record new"
 			if (gSubMenuSelection == 1) {
 				// Check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1120,7 +1170,7 @@ void MENU_AcceptSetting(void)
 			// If gSubMenuSelection == 2, user selected "play", 3 is "repeat"
 			else if (gSubMenuSelection == 2 || gSubMenuSelection == 3) {
 				// Check if we're in CW mode (playback requires CW mode active)
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					gCwNoKeyerError = true;
 					gSubMenuSelection = 0; // Reset selection to "show"
 					gRequestDisplayScreen = DISPLAY_MENU;
@@ -1148,6 +1198,10 @@ void MENU_AcceptSetting(void)
 
 		case MENU_CW_ROGER_DITS:
 			gEeprom.CW_ROGER_DAH_DITS = gSubMenuSelection;
+			break;
+
+		case MENU_CW_ROGER_TYPE:
+			gEeprom.CW_ROGER_TYPE = gSubMenuSelection;
 			break;
 #endif
 
@@ -1289,7 +1343,7 @@ void MENU_ShowCurrentSetting(void)
             break;
 
         case MENU_W_N:
-            gSubMenuSelection = RADIO_HasFilterChoice(gTxVfo) ? gTxVfo->CHANNEL_BANDWIDTH : 0;
+            gSubMenuSelection = gTxVfo->CHANNEL_BANDWIDTH;
             break;
 
 #ifndef ENABLE_FEAT_F4HWN
@@ -1393,6 +1447,7 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gEeprom.SCANLIST_PRIORITY_CH[1];
             break;
 
+#ifdef ENABLE_DTMF
         case MENU_D_PRE:
             gSubMenuSelection = gEeprom.DTMF_PRELOAD_TIME / 10;
             break;
@@ -1400,6 +1455,7 @@ void MENU_ShowCurrentSetting(void)
         case MENU_PTT_ID:
             gSubMenuSelection = gTxVfo->DTMF_PTT_ID_TX_MODE;
             break;
+#endif
 
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_DCD:
@@ -1410,9 +1466,11 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gDTMF_chosen_contact + 1;
             break;
 #endif
+#ifdef ENABLE_DTMF
         case MENU_D_LIVE_DEC:
             gSubMenuSelection = gSetting_live_DTMF_decoder;
             break;
+#endif
 
         case MENU_PONMSG:
             gSubMenuSelection = gEeprom.POWER_ON_DISPLAY_MODE;
@@ -1517,6 +1575,9 @@ void MENU_ShowCurrentSetting(void)
             else
                 gSubMenuSelection = gSetting_set_audio_fm;
             break;
+        case MENU_SET_RXG:
+            gSubMenuSelection = RADIO_IsRxCompanderOn(gTxVfo) ? 1 : gSetting_set_rxg;
+            break;
         #endif
         #ifdef ENABLE_FEAT_F4HWN_NARROWER
             case MENU_SET_NFM:
@@ -1549,8 +1610,22 @@ void MENU_ShowCurrentSetting(void)
 			gSubMenuSelection = gEeprom.CW_BREAKIN_ENABLE;
 			break;
 
+		case MENU_CW_GND:
+			gSubMenuSelection = gEeprom.CW_USB_GROUNDED;
+			break;
+
 		case MENU_CW_HANG:
 			gSubMenuSelection = gEeprom.CW_HANG_10MS;
+			break;
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+		case MENU_FMC_HANG:
+			gSubMenuSelection = gEeprom.FMC_HANG_10MS;
+			break;
+#endif
+
+		case MENU_CW_DISPLAY:
+			gSubMenuSelection = gEeprom.CW_DISPLAY_DURATION;
 			break;
 
 		case MENU_CW_KEY_INPUT:
@@ -1570,6 +1645,10 @@ void MENU_ShowCurrentSetting(void)
 
 		case MENU_CW_ROGER_DITS:
 			gSubMenuSelection = gEeprom.CW_ROGER_DAH_DITS;
+			break;
+
+		case MENU_CW_ROGER_TYPE:
+			gSubMenuSelection = gEeprom.CW_ROGER_TYPE;
 			break;
 #endif
 
@@ -1919,7 +1998,7 @@ Skip:
         gInputBoxIndex      = 0;
         gFlagRefreshSetting = true;
 #ifdef ENABLE_CW_MODULATOR
-        gCwKeyInputCheckFailed = false;
+        gCwKeyInputCheckFailed = CW_KEYCHECK_OK;
         gCwNoKeyerError = false;
 #endif
 
@@ -2086,6 +2165,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             if (m != MENU_SCR)
                 gAnotherVoiceID = MenuList[gMenuIndices[gMenuCursor]].voice_id;
         #endif
+#ifdef ENABLE_DTMF
         if (m == MENU_UPCODE 
             || m == MENU_DWCODE 
 #ifdef ENABLE_DTMF_CALLING 
@@ -2093,6 +2173,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
 #endif
             )
             return;
+#endif
         #if 1
             if (m == MENU_DEL_CH || m == MENU_MEM_NAME)
                 if (!RADIO_CheckValidChannel(gSubMenuSelection, false, 0))
@@ -2102,7 +2183,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
         gAskForConfirmation = 0;
         gIsInSubMenu        = true;
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when entering submenu
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when entering submenu
 		gCwNoKeyerError = false;
 #endif
 
@@ -2267,7 +2348,7 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
 			    && gSubMenuSelection == 1)
 			{
 				// User is confirming "record new?" - check if we're in CW mode
-				if (gTxVfo->Modulation != MODULATION_CW) {
+				if (!CW_KeyerWanted()) {
 					// Not in CW mode - can't use keyer for recording
 					gCwNoKeyerError = true;
 					gFlagAcceptSetting = false;  // Don't accept the setting
@@ -2424,7 +2505,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
 #ifdef ENABLE_CW_MODULATOR
 	if (gIsInSubMenu && UI_MENU_GetCurrentMenuId() == MENU_CW_KEY_INPUT)
-		gCwKeyInputCheckFailed = false;  // Clear error when changing value with UP/DOWN
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing value with UP/DOWN
 	if (gIsInSubMenu && (UI_MENU_GetCurrentMenuId() >= MENU_CW_MSG1 && UI_MENU_GetCurrentMenuId() <= MENU_CW_MSG4))
 		gCwNoKeyerError = false;  // Clear error when changing value with UP/DOWN
 #endif
@@ -2433,7 +2514,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     {
         gMenuCursor = NUMBER_AddWithWraparound(gMenuCursor, -Direction, 0, gMenuListCount - 1);
 #ifdef ENABLE_CW_MODULATOR
-		gCwKeyInputCheckFailed = false;  // Clear error when changing menu items
+		gCwKeyInputCheckFailed = CW_KEYCHECK_OK;  // Clear error when changing menu items
 		gCwNoKeyerError = false;
 #endif
         gFlagRefreshSetting = true;

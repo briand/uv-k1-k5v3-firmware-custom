@@ -29,9 +29,9 @@ enum {
     RADIO_CHANNEL_DOWN = 0xFFu,
 };
 
-// Stored per-channel filter selection. Schema 2 keeps this to a single bit:
-// it means "wide" or "narrow" and nothing more. What those resolve to in
-// kilohertz is decided per modulation by RADIO_ResolveFilter().
+// Stored per-channel filter selection: a single bit, 0 wide and 1 narrow in
+// every modulation. What those resolve to in kilohertz is decided per
+// modulation by RADIO_FilterFor().
 enum {
 	BANDWIDTH_WIDE = 0,
 	BANDWIDTH_NARROW,
@@ -67,6 +67,10 @@ typedef enum {
 	MODULATION_CW,
 #endif
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+	MODULATION_FMC,   // FM, plus the CW keyer keying a tone over it when break-in is on
+#endif
+
 #ifdef ENABLE_BYP_RAW_DEMODULATORS
     MODULATION_BYP,
     MODULATION_RAW,
@@ -76,6 +80,15 @@ typedef enum {
 } ModulationMode_t;
 
 extern const char gModulationStr[MODULATION_UKNOWN][4];
+
+// FMC is FM on the RF and audio side: RADIO_IsFmAudio is for the places that mean
+// "FM's audio path, squelch, sub-audio and filters"
+#ifdef ENABLE_FEAT_NR7Y_FMC
+#define RADIO_IsFmc(mod)      ((mod) == MODULATION_FMC)
+#else
+#define RADIO_IsFmc(mod)      false
+#endif
+#define RADIO_IsFmAudio(mod)  ((mod) == MODULATION_FM || RADIO_IsFmc(mod))
 
 typedef struct
 {
@@ -128,7 +141,9 @@ typedef struct VFO_Info_t
 #ifdef ENABLE_DTMF_CALLING
     uint8_t        DTMF_DECODING_ENABLE;
 #endif
+#ifdef ENABLE_DTMF
     PTT_ID_t       DTMF_PTT_ID_TX_MODE;
+#endif
 
     uint8_t        BUSY_CHANNEL_LOCK;
 
@@ -155,9 +170,6 @@ extern DCS_CodeType_t gCurrentCodeType;
 
 extern VfoState_t     VfoState[2];
 
-// Human-readable label per VfoState_t (defined in ui/main.c), e.g. "TX DISABLE".
-extern const char *const VfoStateStr[];
-
 bool     RADIO_CheckValidList(uint8_t scanList);
 uint8_t  RADIO_GetAdjacentScanList(uint8_t scanList, int8_t direction);
 void     RADIO_NextValidList(int8_t direction);
@@ -174,16 +186,15 @@ void     RADIO_SetupRegisters(bool switchToForeground);
 #ifdef ENABLE_NOAA
     void RADIO_ConfigureNOAA(void);
 #endif
-BK4819_FilterBandwidth_t RADIO_ResolveFilter(const VFO_Info_t *pVfo);
-#ifdef ENABLE_EXTRA_FILTER
-bool     RADIO_HasFilterChoice(const VFO_Info_t *pVfo);  // false for CW and USB, which have one filter
-#else
-static inline bool RADIO_HasFilterChoice(const VFO_Info_t *pVfo) { (void)pVfo; return true; }
-#endif
+bool     RADIO_IsBaseband(ModulationMode_t mod);   // CW and USB
+BK4819_FilterBandwidth_t RADIO_FilterFor(ModulationMode_t mod, bool narrow);
+void     RADIO_ApplyFilter(ModulationMode_t mod, bool narrow);
+uint8_t  RADIO_DefaultBandwidth(ModulationMode_t mod);   // narrow for CW, else wide
 void     RADIO_SetTxParameters(void);
 void     RADIO_PrepareTx(void);   /* same setup, no FM waits, PA left off */
 void     RADIO_SetupAGC(bool listeningAM, bool disable);
 void     RADIO_SetModulation(ModulationMode_t modulation);
+bool     RADIO_IsRxCompanderOn(const VFO_Info_t *pInfo);
 void     RADIO_SetVfoState(VfoState_t State);
 void     RADIO_PrepareTX(void);
 void     RADIO_SendCssTail(void);
@@ -193,6 +204,14 @@ void     RADIO_SendEndOfTransmission(void);
 #ifdef ENABLE_CW_MODULATOR
 void     RADIO_CW_Suspend(void);
 void     RADIO_CW_BeginResume(void);
+#endif
+
+#ifdef ENABLE_FEAT_NR7Y_FMC
+// Turns a just-started FM transmission into keyed FMC: Tone1 drives the modulator at
+// 0 Hz (silent carrier), the mic is off, and the sidetone plays on the AF output
+void     RADIO_FMC_BeginTx(void);
+// Key the tone on (the CW pitch) or off (0 Hz). The PA and carrier are untouched.
+void     RADIO_FMC_Tone(bool on);
 #endif
 
 #endif

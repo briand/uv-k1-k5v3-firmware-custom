@@ -1,29 +1,55 @@
-# NR7Y CW mod for F4HWN Fusion
+# Brass - CW firmware for the UV-K1 and UV-K5 V3
 
 ## 📦 [**Download prebuilt firmware to flash → Releases**](https://github.com/briand/uv-k1-k5v3-firmware-custom/releases)
-Pre-built `.uf2`/`.bin` files ready to flash are published every release, you don't need to compile them.
+Pre-built `.bin` files and the matching CHIRP module are published with every release; you don't need to compile anything.
+
+## ⚠️ Flash with UV Studio, and let it finish all three steps
+
+> [!CAUTION]
+> Releases v2.1 and up keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
+>
+> 1. **Flash the firmware** (DFU mode)
+> 2. **Radio restart** (automatic)
+> 3. **Write the assets** (fonts, menus)
+>
+> If you unplug the radio or close the page before step 3 finishes, or flash with any other tool, the radio starts with a **blank screen**: no menu text, no digits. Nothing is damaged. Flash again with UV Studio and let it run through to the end.
+
+**`.uf2` files are no longer released.** A UF2 flasher can only write the firmware image, not the fonts and menus, so it would leave the radio with a blank screen. If you replaced the bootloader with MOTO to flash `.uf2` files, put the original bootloader back with ICHI, then flash with UV Studio from now on.
 
 ## 📖 [**Documentation site →**](https://briand.github.io/cw-firmware-docs/)
-Full menu reference, rework guides now live here.
+Full menu reference, rework guides and release notes for each version live here.
+
+- **Calibration dump and restore (fixed in v2.1):** on every NR7Y/Brass release for the UV-K1 / UV-K5 V3 up to v2.0, UV Studio and UV Tools read and wrote calibration at the wrong address, because they choose it from the firmware's version number. The radio's real calibration was never touched. A dump made under those releases is not your calibration, so discard it. A restore under them wrote that file over memory channels 481-512 instead of the calibration, so check those channels if you ever did one. From v2.1, dump and restore work correctly. Dumps and restores done under official F4HWN Fusion were always correct.
 
 ## ⚠️ Upgrading from v1.x to v2.0: back up with CHIRP first
 
 > [!IMPORTANT]
-> v2.0 moves to the F4HWN v6.x codebase and restructures where settings are stored: CW settings and macros move to new locations, and key assignments are numbered differently. **The firmware does not migrate your old settings.** The v2.0 CHIRP module does that conversion. If you skip these steps, your channels stay but your CW settings, macros and key assignments go back to their defaults.
+> v2.0 moved to the F4HWN v6.x codebase and restructures where settings are stored: CW settings and macros move to new locations, and key assignments are numbered differently. **The firmware does not migrate your old settings.** The v2.0 CHIRP module does that conversion. If you skip these steps, your channels stay but your CW settings, macros and key assignments go back to their defaults.
 
 To carry your channels and settings over:
 
 1. **Before flashing v2.x**, while the radio still runs v1.x, open CHIRP with the CHIRP module from your current v1.x release (for example `nr7y.k1-k5v3.chirp.v1.4.py`), download from the radio and **save the image** (`.img`). This file is your backup; keep it.
 2. Flash v2.0 (see [Flashing the Firmware with UV Studio](#flashing-the-firmware-with-uv-studio)).
-3. On the radio, run **Reset → ALL** and let it restart. This clears the old layout so nothing left over from v1. Calibration is not affected.
-4. In CHIRP, load the CHIRP module attached to the [v2.0 release](https://github.com/briand/uv-k1-k5v3-firmware-custom/releases) (`brass.k1-k5v3.chirp.v2.0.py`; the firmware is named Brass from v2.0), then **open the image you saved in step 1**. The module converts it to the v2.x layout as it loads: channels, settings, CW settings, macros and key assignments. Images from before v1.4 also get their CW/USB filter settings converted.
+3. On the radio, run **Reset → ALL** and let it restart. This clears the old layout so nothing is left over from v1.x. Calibration is not affected.
+4. In CHIRP, load the CHIRP module attached to the [v2.0 release](https://github.com/briand/uv-k1-k5v3-firmware-custom/releases) (`brass.k1-k5v3.chirp.v2.0.py`; the firmware is named Brass from v2.0), then **open the image you saved in step 1**. The module converts it to the v2.x layout as it loads: channels, settings, CW settings, macros and key assignments. CW and USB channels start at the v2.0 filter defaults: CW narrow, USB wide.
 5. Upload to the radio.
 
 Notes:
 
 - After upgrading, use only the v2.0 CHIRP module with the radio. It refuses to upload to v1.x firmware, and a v1.x module would write CW settings and macros where v2.0 no longer reads them.
 - Without the CHIRP step, a radio that had macros recorded can show up to 12 garbage entries in CHIRP at channels 449-460, where v1.x stored the macros. Delete them, or do the steps above.
-- Multiboot: when v2.0 opens a configuration bank where stock F4HWN v6.2 has saved settings, it keeps that bank's channels, settings and key assignments.
+- Multiboot: when v2.0 opens a configuration bank where stock F4HWN v6.2 or later has saved settings, it keeps that bank's channels, settings and key assignments.
+
+## How Brass differs from the F4HWN text below
+
+Brass is built from its own `CW` preset, not Fusion, so a few things in the F4HWN README below don't apply as written:
+
+- **Flashing:** UV Studio's catalog lists only official F4HWN releases. Load the Brass `.bin` from our Releases page as a local file, and let UV Studio finish writing the assets (see the flashing warning at the top of this page).
+- **CHIRP:** use the Brass CHIRP module from our Releases page, not the F4HWN driver.
+- **SetCfg** restarts the radio to switch configuration banks. Brass leaves hot switching off to save flash.
+- **Overlay apps** are enabled (`F+7` to launch). Brass uses the same app ABI as F4HWN v7.0.0, so install the app files from that F4HWN release. The CW keyer is suspended while an app runs.
+- **CW Keyer and CW USB overlay apps** apply their own crystal (`XTAL`) correction inside the app. On a radio whose frequency is already trimmed with F_CAL, the two corrections add up.
+- **Building:** `./compile-firmware.sh CW` outputs `build/CW/brass.cw.bin`, the UV Studio package. `brass.cw.image.bin` is the firmware image alone and `brass.cw.assets.bin` the asset pack.
 
 This repository builds on the [F4HWN codebase](https://github.com/armel/uv-k1-k5v3-firmware-custom) by Armel F4HWN, adding a set of features specifically for CW operators.
 
@@ -91,7 +117,7 @@ Anyway, have fun.
 
 # Donations
 
-Special thanks to Jean-Cyrille F6IWW (3 times), Fabrice 14RC123, David F4BPP (3 times), Olivier 14RC206, Frédéric F4ESO, Stéphane F5LGW (2 times), Jorge Ornelas (4 times), Laurent F4AXK, Christophe Morel, Clayton W0LED, Pierre Antoine F6FWB, Jean-Claude 14FRS3306, Thierry F4GVO, Eric F1NOU, PricelessToolkit, Ady M6NYJ, Tom McGovern (4 times), Joseph Roth, Pierre-Yves Colin, Frank DJ7FG, Marcel Testaz, Brian Frobisher, Yannick F4JFO, Paolo Bussola, Dirk DL8DF, Levente Szőke (2 times), Bernard-Michel Herrera, Jérôme Saintespes, Paul Davies, RS (3 times), Johan F4WAT, Robert Wörle, Rafael Sundorf, Paul Harker, Peter Fintl, Pascal F4ICR (2 times), Mike DL2MF (3 times), Eric KI1C / F4WFS (3 times), Phil G0ELM, Jérôme Lambert, Eliot Vedel, Alfonso EA7KDF, Jean-François F1EVM, Robert DC1RDB (2 times), Ian KE2CHJ, Daryl VK3AWA, Roberto Brunelli, Robert Boardman, Stephen Oliver, Nicolas F4INE, William Bruno, Daniel OK2VLK, Tayler Chew, Peter DL7RFP, Philippe Kopp, Rune LA6YMA, Jeremy Luna, Steef Wagenaar (2 times), Zhuo BG7SGA, Jamie M0JLB, Antoine LIBERT, Vince K0DKR, Julia DF7JA, Ken 2E0UMK, Victor TI2SYS, Tobi DG9LAY, Deaglan K4DFQ, Catherine PALMER, Brian WA6JFK, Stéphane Hintzy, Roger F1HCN, Marcin Kusaj, Flavio Cottarelli, Bob N1MLZ, Carlos EA1IJ, Brian M7YLF, Giuseppe IT9LLH, 邓 月, Jon M1JRH, Antonios Chouchoumis, Cédric Thomas, Justin White, Gordon Campbell, Per Georg Fostad, Edward Phillips, Peter Kintscher and Jerome Lambert for their [donations](https://www.paypal.com/paypalme/F4HWN). That’s so kind of them. Thanks so much 🙏🏻
+Special thanks to Jean-Cyrille F6IWW (3 times), Fabrice 14RC123, Olivier 14RC206, Frédéric F4ESO, Stéphane F5LGW (2 times), Jorge Ornelas (4 times), Laurent F4AXK, Christophe Morel, Clayton W0LED, Pierre Antoine F6FWB, Jean-Claude 14FRS3306, Thierry F4GVO, Eric F1NOU, PricelessToolkit, Ady M6NYJ, Tom McGovern (4 times), Joseph Roth, Pierre-Yves Colin, Frank DJ7FG, Marcel Testaz, Brian Frobisher, Paolo Bussola, Dirk DL8DF, Levente Szőke (2 times), Bernard-Michel Herrera, Jérôme Saintespes, Paul Davies, RS (3 times), Johan F4WAT, Robert Wörle, Rafael Sundorf, Paul Harker, Peter Fintl, Pascal F4ICR (2 times), Mike DL2MF (3 times), Eric KI1C / F4WFS (3 times), Phil G0ELM, Jérôme Lambert, Eliot Vedel, Alfonso EA7KDF, Jean-François F1EVM, Robert DC1RDB (2 times), Ian KE2CHJ, Daryl VK3AWA, Roberto Brunelli, Robert Boardman, Stephen Oliver, Nicolas F4INE, William Bruno, Daniel OK2VLK, Tayler Chew, Peter DL7RFP, Philippe Kopp, Rune LA6YMA, Jeremy Luna, Steef Wagenaar (2 times), Zhuo BG7SGA, Jamie M0JLB, Antoine LIBERT, Vince K0DKR, Julia DF7JA, Ken 2E0UMK, Victor TI2SYS, Tobi DG9LAY, Deaglan K4DFQ, Catherine PALMER, Brian WA6JFK, Stéphane Hintzy, Roger F1HCN, Marcin Kusaj, Flavio Cottarelli, Bob N1MLZ, Carlos EA1IJ, Brian M7YLF, Giuseppe IT9LLH, 邓 月, Jon M1JRH, Antonios Chouchoumis, Cédric Thomas, Justin White, Gordon Campbell, Per Georg Fostad, Edward Phillips, Peter Kintscher, Jerome Lambert, Andy G0FTD, Yannig F4IUJ, Alessandro IW6OTU and Frederick Volk for their [donations](https://www.paypal.com/paypalme/F4HWN). That’s so kind of them. Thanks so much 🙏🏻
 
 ## Table of Contents
 
@@ -120,16 +146,11 @@ for everyday use and is the base inherited by the specialized editions. It inclu
 - Multiboot with one protected Main backup and four user firmware slots,
 - independent Multiconfig banks, switchable at runtime through `SetCfg`.
 
-Specialized presets extend Fusion for specific uses:
+Fusion also includes the overlay-apps platform: applications are loaded from
+external Flash and run in a 4 KiB RAM overlay. The additional presets are:
 
-- **Transfer** adds AirCopy and BEAM wireless channel transfer.
-- **FieldOps** adds first-responder controls, Fox Hunt and Morse Beacon support.
-- **Labs** is the experimental edition. It carries the broad feature selection of the
-  other releases and adds the overlay-apps platform (apps loaded from external Flash and
-  run in a 4 KiB RAM overlay) — the newest, least-settled work. Expect rough edges. It is
-  not a strict superset of every other edition: features may be exchanged between releases
-  to preserve stability and memory headroom.
-- **Custom** remains a manually configured build based directly on the hidden technical default.
+- **Service**, which adds AirCopy, BEAM and external-Flash service operations.
+- **Custom**, a manually configured build based directly on the hidden technical default.
 
 ### Multiboot and Multiconfig
 
@@ -185,7 +206,28 @@ remains available for navigation and operation.
 
 ### Overlay applications and APRS
 
-Labs can store up to 48 applications from the current collection of 36 in
+In the Apps menu, use `UP` / `DOWN` or type the displayed slot number to select
+an installed app, then press `MENU` to run it. A digit selects its slot
+immediately. A second digit entered in less than one second first tries the
+two-digit slot (for example, `1` then `2` selects `12`); if it is not installed,
+the second digit is tried on its own. Uninstalled slots leave the selection
+unchanged. Even if slot `01` is empty, `1` then `2` can still select `12`.
+A successful pair completes the number; a non-digit key or a one-second pause
+starts a new number. `*` toggles app size / version, and `EXIT` closes the menu.
+
+If the radio is switched off while an app is running, it starts again in that
+app at the next power-on, with the settings the app had saved, as if launched
+from the Apps menu: `EXIT` then comes back to the menu. A setting reaches the
+flash at most 2 seconds after its key, so one changed just before switching
+off can be lost. Each run of an app has room for at least 25 of these saves
+(4 in APRS Edit and CW Mem Edit, which write the large settings of another
+app); past that, the run's later changes are kept only when
+leaving with `EXIT`, and switching off resumes on the last one saved. To start on the
+main screen instead, hold `EXIT` while switching the radio on. A newly flashed
+firmware always starts on the main screen, so that UV Studio can write its
+assets.
+
+Fusion can store up to 64 applications from the current collection of 44 in
 external Flash. Each app is loaded into a dedicated 4 KiB RAM overlay only
 while it is running, while larger read-only assets such as text, fonts, bitmaps
 and lookup tables remain in external Flash.
@@ -194,10 +236,11 @@ The current app collection includes:
 
 - radio tools: Broadcast FM, Fox Hunt, Beacon, Beam, Signal Finder, Spectrum3D
   and ToneCall,
-- digital and signal apps: ACARS RX, AIS RX, ATIS RX, APRS RX, APRS TX, APRS Edit,
-  APRS DIGI, KISS TNC, CW Decode, CW Keyer, CW USB, SSTV, POCSAG RX, Sonde M10,
-  Sonde M20, Sonde RS41 and EPIRB 406,
-- tools and diagnostics: AF Scope, AF Spectro, Resistor, System Info and Flash Map,
+- digital and signal apps: ACARS RX, AIS RX, ATIS RX, ATIS DSC RX, APRS RX,
+  APRS TX, APRS Edit, APRS DIGI, KISS TNC, CW Decode, CW Keyer, CW Mem,
+  CW Mem Edit, CW Trainer, CW USB, SSTV, POCSAG RX, Sonde M10, Sonde M20, Sonde RS41, GeoNav, EPIRB 406 and Scan 406,
+- tools and diagnostics: ChannelBook, AF Scope, AF Spectro, QR Map, Resistor,
+  System Info and Flash Map,
 - games and demos: Breakout, Cube3D, Hell Maze, Minesweeper, Plasma, Rapid Roll,
   Snake, Sokoban, Space Impact and Tetris.
 
@@ -206,11 +249,19 @@ common position formats and Mic-E data, and keeps a five-frame history. APRS TX
 uses an editable callsign (with boot-message fallback) and transmits a position beacon; its companion
 APRS Edit app edits the callsign, SSID, digipeater path, position, symbol and
 89-character comment.
+GeoNav reuses that APRS position as the home QTH and shows the bearing and
+distance to a position handed off by the RS41, M10 or M20 radiosonde app.
 APRS DIGI is a deliberately limited `WIDE1-1` fill-in digipeater with
 path-independent duplicate suppression and channel-busy protection.
 KISS TNC makes the radio the TNC of APRSdroid (or any KISS client) over the
 USB-C cable: the phone runs the APRS application, the radio demodulates and
 transmits.
+
+ChannelBook is a visual browser for the active Multiconfig memory bank. It groups
+channels by scan list, alphanumeric directory (`0-9`, `ABC` ... `WXYZ`, plus
+`NO NAME`) or 100-memory number ranges, provides direct memory-number access,
+and applies the selected channel to the current VFO with `MENU`. It resumes at
+the same directory, group and index/content level on the next launch.
 
 ACARS RX receives the 2400 bit/s AM-MSK aircraft data link, checks odd parity
 and CRC, and keeps a three-message history with aircraft address, flight ID,
@@ -227,9 +278,12 @@ the spectrum and a sonogram, the two main peaks and the level difference
 between two tones (DTMF, FSK, Bell 202...). Both work in FM, AM and USB.
 
 > [!IMPORTANT]
-> Overlay apps, including APRS RX, APRS TX and APRS DIGI, are experimental and intended for
-> Labs. Use the app files supplied with the same firmware release so their ABI
+> Overlay apps, including APRS RX, APRS TX and APRS DIGI, are experimental parts of
+> Fusion. Use the app files supplied with the same firmware release so their ABI
 > and required capabilities match the installed firmware.
+
+To write your own app and share it through UV Studio's Community tab, see
+[Writing an overlay app](https://github.com/armel/uv-k1-k5v3-firmware-custom/wiki/Writing-an-overlay-app) in the Wiki.
 
 > [!CAUTION]
 > Transmitting apps must only be used on frequencies, power levels and modes
@@ -350,6 +404,8 @@ between two tones (DTMF, FSK, Bell 202...). Both work in FM, AM and USB.
   - optional callsign identification,
   - configurable TX and idle periods,
   - live TX and idle countdowns,
+  - a safe `READY` screen where only `MENU` starts the cycle; `PTT` is ignored
+    to reject spurious events caused by dual-jack cable or UART activity,
   - persisted Beacon settings,
   - interactive control during transmission,
   - shared long-press `F` keypad lock,
@@ -380,7 +436,7 @@ between two tones (DTMF, FSK, Bell 202...). Both work in FM, AM and USB.
 - Firmware flashing, calibration backup and restore, and boot-logo management from the same interface.
 - BEAM transfer of complete channel settings between compatible radios.
 
-#### AirCopy (Transfer edition)
+#### AirCopy (Service edition)
 
 AirCopy can transfer one 128-channel bank, the radio settings, or all memory
 banks and settings in one operation. Version 6.1 adds a stop-and-wait protocol
@@ -426,6 +482,7 @@ the receiving radio must be restarted after a successful Flash clone.
   - `SetMet`: S-meter style,
   - `SetGUI`: VFO information style,
   - `SetRxA`: RX audio profile,
+  - `SetRxG`: RX audio noise gate (ON mutes the hiss between words, OFF keeps very weak modulation audible; always ON while the RX compander is active),
   - `SetTmr`: RX and TX timers,
   - `SetOff`: automatic deep-sleep delay,
   - `SetNFM`: narrow-FM bandwidth,
@@ -457,7 +514,7 @@ the receiving radio must be restarted after a successful Flash clone.
   - RF Log,
   - Fox Hunt,
   - Beacon,
-  - ToneCall (launches the ToneCall overlay app, Labs).
+  - ToneCall (launches the ToneCall overlay app).
 
 ### Reliability and optimization
 
@@ -553,19 +610,15 @@ The default preset is **Fusion**. Available presets are:
 
 - **Custom**
 - **Fusion**
-- **Transfer**
-- **FieldOps**
-- **Labs**
-- **All** (Fusion, Transfer, FieldOps and Labs)
+- **Service**
+- **All** (Fusion and Service)
 
 Examples:
 
 ```bash
 ./compile-firmware.sh
 ./compile-firmware.sh Fusion
-./compile-firmware.sh Transfer
-./compile-firmware.sh FieldOps
-./compile-firmware.sh Labs
+./compile-firmware.sh Service
 ./compile-firmware.sh All
 ```
 
@@ -577,7 +630,7 @@ These are forwarded directly to `cmake --preset` inside the container.
 Examples:
 
 ```bash
-./compile-firmware.sh FieldOps -DENABLE_VOX=OFF
+./compile-firmware.sh Service -DENABLE_VOX=OFF
 ./compile-firmware.sh Fusion -DENABLE_FEAT_F4HWN_GAME=ON
 ./compile-firmware.sh Fusion -DSQL_TONE=600
 ```
@@ -679,3 +732,8 @@ You may obtain a copy of the License at
     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
     See the License for the specific language governing permissions and
     limitations under the License.
+
+The M5Stack companion apps in `tools/m5stack/` (Tab5 and Cardputer K1Viewer)
+are not covered by this license: they are distributed under the GNU General
+Public License version 3 or later. See the `LICENSE` file in each of their
+folders.

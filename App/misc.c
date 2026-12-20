@@ -16,6 +16,9 @@
 
 #include <string.h>
 
+#ifdef ENABLE_FEAT_F4HWN_SET_FNT
+    #include "font.h"
+#endif
 #include "misc.h"
 #include "settings.h"
 #include "driver/py25q16.h"
@@ -30,7 +33,9 @@ const uint8_t     vfo_state_resume_countdown_500ms =  2500 / 500;  // 2.5 second
 const uint8_t     menu_timeout_500ms               =  20000 / 500;  // 20 seconds
 const uint16_t    menu_timeout_long_500ms          = 120000 / 500;  // 2 minutes
 
+#ifdef ENABLE_DTMF
 const uint8_t     DTMF_RX_live_timeout_500ms       =  6000 / 500;  // 6 seconds live decoder on screen
+#endif
 #ifdef ENABLE_DTMF_CALLING
 const uint8_t     DTMF_RX_timeout_500ms            = 10000 / 500;  // 10 seconds till we wipe the DTMF receiver
 const uint8_t     DTMF_decode_ring_countdown_500ms = 15000 / 500;  // 15 seconds .. time we sound the ringing for
@@ -129,9 +134,13 @@ enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
     uint8_t       gSetting_set_lck = SET_LCK_KEYS;
     bool          gSetting_set_met = 0;
     bool          gSetting_set_gui = 0;
+    #ifdef ENABLE_FEAT_F4HWN_SET_FNT
+        uint8_t       gSetting_set_fnt = FONT_VARIANT_DEFAULT;
+    #endif
     #ifdef ENABLE_FEAT_F4HWN_AUDIO
         uint8_t       gSetting_set_audio_fm = 0;
         uint8_t       gSetting_set_audio_am = 0;
+        bool          gSetting_set_rxg = true;
     #endif
     #ifdef ENABLE_FEAT_F4HWN_NARROWER
         bool          gSetting_set_nfm = 0;
@@ -159,7 +168,9 @@ enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
 #ifdef ENABLE_AUDIO_BAR
     bool          gSetting_mic_bar;
 #endif
+#ifdef ENABLE_DTMF
 bool              gSetting_live_DTMF_decoder;
+#endif
 uint8_t           gSetting_battery_text;
 
 bool              gMonitor = false;           // true opens the squelch
@@ -347,8 +358,8 @@ uint8_t           gIsLocked = 0xFF;
     uint8_t       gPttOnePushCounter = 0;
     uint32_t      gBlinkCounter = 0;
 
-    uint16_t gVfoSaveCountdown_10ms = 0;
-    bool gScheduleVfoSave = false;
+    volatile uint16_t gVfoSaveCountdown_10ms = 0;
+    volatile bool gScheduleVfoSave = false;
     bool gVfoStateChanged = false;
     char    gListName[MR_CHANNELS_LIST][4];
 #endif
