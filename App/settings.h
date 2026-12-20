@@ -145,7 +145,7 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 // Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS). The layout is the
 // same on every CW build: FMC's byte is always reserved, even with FMC off, so
 // turning FMC on or off never moves a setting.
-#define CW_SETTINGS_SIZE          15
+#define CW_SETTINGS_SIZE          16
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
@@ -481,6 +481,7 @@ typedef struct {
 			uint8_t CW_DISPLAY_DURATION;      // CW decode line timeout, CW_DISPLAY_*
 			uint8_t CW_USB_GROUNDED;          // CWgnd: USB port ground tied to radio ground, skip pin precharge
 			uint8_t FMC_HANG_10MS;            // FMC hang time in 10 ms units (kept, unused, without FMC)
+			uint8_t CW_DISP_STATIC;           // freeze idle CW main screen
 		};
 		uint8_t CW_SETTINGS[CW_SETTINGS_SIZE];
 	};
@@ -580,7 +581,7 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +6  reserved (2)
 //   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140);
 //       +22 is FMC_HANG_10MS, reserved on every CW build even with FMC off
-//   +23 reserved for new gEeprom values (41)
+//   +24 reserved for new gEeprom values (40)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8

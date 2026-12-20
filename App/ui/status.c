@@ -128,6 +128,10 @@ static __attribute__((always_inline)) inline void UI_DrawStatusBattery(uint8_t *
 void UI_DisplayStatus()
 {
     gUpdateStatus = false;
+#ifdef ENABLE_CW_MODULATOR
+    if (APP_CWDisplayFrozen())
+        return;
+#endif
 
     if (APP_IsScreenSaverDisplayed())
         return;

@@ -17,6 +17,7 @@
  // CW Macro system implementation
 
 #include "app/cwmacro.h"
+#include "app/app.h"
 #ifdef ENABLE_CODE_PRACTICE
 #include "app/cpo.h"
 #include "app/cpocall.h"
@@ -635,6 +636,7 @@ void CW_AddToTxDisplay(char ch, bool hasSpace)
 	gCW_TX_Display[gCW_TX_DisplayIndex] = '\0';
 	
 	// Trigger main display update
+	APP_CWDisplayWake();  // A decoded character may arrive after TX has ended.
 	gUpdateDisplay = true;
 	
 #if CW_ENCODER_DEBUG

@@ -584,7 +584,7 @@ static const uint8_t CatCw[] = {
 #ifdef ENABLE_FEAT_NR7Y_FMC
     MENU_FMC_HANG,
 #endif
-    MENU_CW_DISPLAY, MENU_CW_MSG1,
+    MENU_CW_DISPLAY, MENU_CW_STATIC, MENU_CW_MSG1,
     MENU_CW_MSG2, MENU_CW_MSG3, MENU_CW_MSG4, MENU_CW_MSG_REPEAT, MENU_CW_ROGER_DITS,
     MENU_CW_ROGER_TYPE,
 };
@@ -1798,6 +1798,11 @@ void UI_DisplayMenu(void)
 			sprintf(String, "FMC Hang\n%d ms", gSubMenuSelection * 10);
 			break;
 #endif
+
+		case MENU_CW_STATIC:
+			strcpy(String, "CW Static\n");
+			FW_ASSETS_STRCPY(String + 10, gSubMenu_OFF_ON, gSubMenuSelection);
+			break;
 
 		case MENU_CW_DISPLAY:
 			// how long the CW decode line stays up after keying stops

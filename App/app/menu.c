@@ -543,6 +543,11 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 			break;
 #endif
 
+		case MENU_CW_STATIC:
+			*pMin = 0;
+			*pMax = 1;
+			break;
+
 		case MENU_CW_DISPLAY:
 			*pMin = 0;
 			*pMax = CW_DISPLAY_COUNT - 1;
@@ -1122,6 +1127,10 @@ void MENU_AcceptSetting(void)
 			break;
 #endif
 
+		case MENU_CW_STATIC:
+			gEeprom.CW_DISP_STATIC = gSubMenuSelection;
+			break;
+
 		case MENU_CW_DISPLAY:
 			gEeprom.CW_DISPLAY_DURATION = gSubMenuSelection;
 			break;
@@ -1623,6 +1632,10 @@ void MENU_ShowCurrentSetting(void)
 			gSubMenuSelection = gEeprom.FMC_HANG_10MS;
 			break;
 #endif
+
+		case MENU_CW_STATIC:
+			gSubMenuSelection = gEeprom.CW_DISP_STATIC;
+			break;
 
 		case MENU_CW_DISPLAY:
 			gSubMenuSelection = gEeprom.CW_DISPLAY_DURATION;

@@ -81,11 +81,12 @@ static const CW_SettingLimits_t s_cw_settings_limits[CW_SETTINGS_SIZE] = {
     { 0, CW_DISPLAY_COUNT - 1, CW_DISPLAY_1S },                          // CW_DISPLAY_DURATION
     { 0, 1, 0 },                                                         // CW_USB_GROUNDED
     { FMC_HANG_10MS_MIN, FMC_HANG_10MS_MAX, FMC_HANG_10MS_DEFAULT },     // FMC_HANG_10MS
+    { 0, 1, 0 },                                                         // CW_DISP_STATIC
 };
 
 uint8_t gCW_KeyInputMenuSaved;
 
-_Static_assert(offsetof(EEPROM_Config_t, FMC_HANG_10MS) - offsetof(EEPROM_Config_t, CW_SETTINGS)
+_Static_assert(offsetof(EEPROM_Config_t, CW_DISP_STATIC) - offsetof(EEPROM_Config_t, CW_SETTINGS)
                == CW_SETTINGS_SIZE - 1, "CW settings fields don't match CW_SETTINGS_SIZE");
 #endif
 

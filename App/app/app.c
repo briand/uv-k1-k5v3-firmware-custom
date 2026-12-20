@@ -44,6 +44,8 @@
 #include "app/scanner.h"
 #ifdef ENABLE_CW_MODULATOR
     #include "app/cwapp.h"
+    #include "app/cwpopup.h"
+    #include "app/cwrit.h"
 #endif
 #if defined(ENABLE_UART) || defined(ENABLE_USB)
     #include "app/uart.h"
@@ -1946,6 +1948,41 @@ void CheckKeys(void)
     }
 }
 
+#ifdef ENABLE_CW_MODULATOR
+static bool cwDisplayFrozen;
+
+// Use the selected VFO so dual-watch polling cannot keep waking the LCD.
+static bool CWDisplayIdle(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
+    if (gActionPickerKey)
+        return false;
+#endif
+    return gEeprom.CW_DISP_STATIC && gScreenToDisplay == DISPLAY_MAIN &&
+           gTxVfo && gTxVfo->Modulation == MODULATION_CW &&
+           gCurrentFunction != FUNCTION_TRANSMIT && gCW_State == CW_INACTIVE &&
+           !CW_LocalSidetoneHeld() && !gCW_PlaybackActive && !gCW_Recording &&
+           CW_Popup_Kind() == CW_POPUP_NONE && !CW_RIT_IsAdjusting() &&
+           !gLowBattery && !gVFOStateResumeCountdown_500ms &&
+           !gInputBoxIndex && !gWasFKeyPressed && !gKeypadLocked &&
+           gScanStateDir == SCAN_OFF && !APP_IsScreenSaverDisplayed();
+}
+
+bool APP_CWDisplayFrozen(void)
+{
+    return cwDisplayFrozen && CWDisplayIdle();
+}
+
+void APP_CWDisplayWake(void)
+{
+    if (cwDisplayFrozen) {
+        cwDisplayFrozen = false;
+        gUpdateDisplay = true;
+        gUpdateStatus = true;
+    }
+}
+#endif
+
 void APP_TimeSlice10ms(void)
 {
     gNextTimeslice = false;
@@ -2012,6 +2049,21 @@ void APP_TimeSlice10ms(void)
         UI_DisplayAudioScope();
 #endif
 
+#ifdef ENABLE_CW_MODULATOR
+    // Draw one final frame on return to RX and when the decode line expires.
+    // Infinite CWdisp must not keep periodic refreshes running.
+    static bool decodeVisible;
+    const bool showDecode = gCW_TxDisplayHoldoff_10ms != 0;
+    const bool freezeAfterDraw = CWDisplayIdle();
+    if (!freezeAfterDraw || showDecode != decodeVisible)
+        APP_CWDisplayWake();
+    decodeVisible = showDecode;
+    if (freezeAfterDraw && !cwDisplayFrozen) {
+        gUpdateDisplay = true;
+        gUpdateStatus = true;
+    }
+#endif
+
     bool gUpdateDisplayCurrent = gUpdateDisplay;
     bool gUpdateStatusCurrent  = gUpdateStatus;
 
@@ -2047,6 +2099,9 @@ void APP_TimeSlice10ms(void)
     if (gUpdateStatusCurrent) {
         UI_DisplayStatus();
     }
+#ifdef ENABLE_CW_MODULATOR
+    cwDisplayFrozen = freezeAfterDraw;
+#endif
 
     #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     if (gUpdateDisplayCurrent || gUpdateStatusCurrent
@@ -2560,6 +2615,9 @@ static void TX1750_Off(void)
 
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_CW_MODULATOR
+    APP_CWDisplayWake();
+#endif
 #ifdef ENABLE_CODE_PRACTICE
 	if (gCW_CpoActive) {
 		if (Key == KEY_EXIT) {

@@ -185,6 +185,7 @@ enum
 	MENU_FMC_HANG,
 #endif
 	MENU_CW_DISPLAY,
+	MENU_CW_STATIC,
 	MENU_CW_GND,
 #endif
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)

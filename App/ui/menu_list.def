@@ -170,6 +170,7 @@
     MENU_ITEM("FMChng",      MENU_FMC_HANG      )
 #endif
     MENU_ITEM("CWdisp",      MENU_CW_DISPLAY    )
+    MENU_ITEM("CWstat",      MENU_CW_STATIC     )
 #endif
 
     // hidden menu items from here on
