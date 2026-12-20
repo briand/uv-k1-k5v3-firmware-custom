@@ -994,7 +994,9 @@ static void DrawCWPopup(void)
 			break;
 		case CW_POPUP_KEY_INPUT:
 		case CW_POPUP_KEY_STUCK:
-			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK" : "KEY INPUT";
+		case CW_POPUP_USB_HOST:
+			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK"
+			      : (kind == CW_POPUP_USB_HOST)  ? "USB CONNECTED" : "KEY INPUT";
 			text  = NULL;
 			break;
 		default:
@@ -2371,7 +2373,11 @@ void UI_DisplayMain(void)
 #endif
         const ModulationMode_t mod = vfoInfo->Modulation;
         switch (mod){
-            case MODULATION_FM: {
+            case MODULATION_FM:
+#ifdef ENABLE_FEAT_NR7Y_FMC
+            case MODULATION_FMC:  // FM underneath: same CT/DC sub-audio marker
+#endif
+            {
                 const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
                 const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_F4HWN
@@ -2382,6 +2388,14 @@ void UI_DisplayMain(void)
                 if (code_type < ARRAY_SIZE(code_list))
                     s = code_list[code_type];
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_FEAT_NR7Y_FMC
+                // "FMCW" where it fits: the smallest font has room before the power
+                // level, the classic layout's small font only for "FMC" before the
+                // CT/DC marker at x 22. Shown while transmitting too, unlike "FM".
+                if (mod == MODULATION_FMC)
+                    t = gSetting_set_gui ? gModulationStr[mod] : "FMCW";
+                else
+#endif
                 if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                     t = gModulationStr[mod];
 #endif
@@ -2729,7 +2743,7 @@ void UI_DisplayMain(void)
 #ifdef ENABLE_AUDIO_BAR
         if (gSetting_mic_bar && gCurrentFunction == FUNCTION_TRANSMIT 
 #ifdef ENABLE_CW_MODULATOR
-			&& gCurrentVfo->Modulation != MODULATION_CW
+			&& gCurrentVfo->Modulation != MODULATION_CW && !CW_FmcKeyed()  // not keyed FMC either
 #endif
 		) {	
             center_line = CENTER_LINE_AUDIO_BAR;
@@ -2739,7 +2753,7 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_CW_MODULATOR
-		if (gCurrentFunction == FUNCTION_TRANSMIT && gCurrentVfo->Modulation == MODULATION_CW && gCW_TX_Display[0] != 0)
+		if (gCurrentFunction == FUNCTION_TRANSMIT && (gCurrentVfo->Modulation == MODULATION_CW || CW_FmcKeyed()) && gCW_TX_Display[0] != 0)
 		{	// show CW characters being transmitted
 			center_line = CENTER_LINE_CW_DECODE;
                         DrawCWDecodeBar();

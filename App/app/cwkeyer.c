@@ -44,6 +44,9 @@
 #include "driver/keyboard.h"
 #include "driver/backlight.h"
 #include "ui/welcome.h"
+#ifdef ENABLE_USB
+#include "driver/vcp.h"
+#endif
 
 #include "external/printf/printf.h"
 
@@ -214,24 +217,61 @@ void CW_KeyerReconfigure(bool enable)
     }
 
     // take over PTT and SIDE1 (if was or is in the INPUT set) immediately
-    gCW_KeyerManagesPtt = true;
+    gCW_KeyerManagesPtt = CW_PttIsKey();
     gCW_KeyerUsingSD1 |= gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_SIDE1;
     s_cfg_dirty = true; // Defer init until idle or gap
 }
 
+#ifdef ENABLE_FEAT_NR7Y_FMC
+bool CW_KeyerWanted(void)
+{
+    if (gTxVfo->Modulation == MODULATION_FMC)
+        return gEeprom.CW_BREAKIN_ENABLE;
+    return gTxVfo->Modulation == MODULATION_CW;
+}
+
+bool CW_PttIsKey(void)
+{
+    return !(gTxVfo->Modulation == MODULATION_FMC && (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT));
+}
+
+bool CW_KeyerAnyKeyDown(void)
+{
+    const uint8_t mode = gEeprom.CW_KEY_INPUT;
+    bool a = false, b = false;
+    if (!CW_ReadKeysForMode(mode, &a, &b)) {
+        // PTT Handkey, USB Port Handkey
+        if (mode & CW_KEY_FLAG_USB_PORT)
+            CW_ReadUSBPaddleRaw(&a, &b);
+        else
+            a = GPIO_IsPttPressed();
+    }
+    // the USB port modes' PTT straight key (not in FMC, where PTT is voice)
+    if ((mode & CW_KEY_FLAG_USB_PORT) && CW_PttIsKey() && GPIO_IsPttPressed())
+        a = true;
+    return a || b;
+}
+#endif
+
 // Sidetone gain curve: level 0 is off (handled by BK4819_REG_70_TONE1_VALUE).
 // The Tone1 tuning gain alone bottoms out at 1, which is still loud with the volume
 // knob turned up for a weak station, so each level also sets the AF DAC gain
-// (REG_48, ~2 dB/step) while the sidetone plays. The DAC values are absolute: while
-// listening, RX audio's DAC gain is 0xF (RADIO_SetModulation), which is what the old
-// 6-level sidetone played at, so level 15 is the old top level and the scale doesn't
-// depend on the DAC calibration. Relative to level 15:
-//   1-7:   DAC 0, tuning gain halves per step     -72 to -36 dB, 6 dB/step
-//   8-10:  full tuning gain, DAC 0/3/6            -30, -24, -18 dB
-//   11-15: full tuning gain, DAC 8/11/13/14/15    -14, -8, -4, -2, 0 dB
-// Levels 6 and 11-15 are v1.x's levels 1-6 (CHIRP's v1.x image conversion maps them).
+// (REG_48) while the sidetone plays. The DAC values are absolute, so the scale
+// doesn't depend on the DAC calibration.
+//
+// Measured, not modeled (ENABLE_CW_SIDETONE_SWEEP, 600 Hz, 2026-12-15): neither
+// gain is what the BK4819 notes suggest. The tuning gain is far from linear (1 to
+// 64 is only ~12 dB, the lowest values sit on a floor), and the DAC gain is
+// compressive, not 2 dB/step (0 to 1 is +8.6 dB, ~1 dB/step from 3, ~0.8 near 15).
+// The two combine almost independently. Each level is the measured tone/DAC pair
+// nearest an even 3.66 dB step from the quietest pair (tone 4, DAC 0: -51.3 dB)
+// to the loudest (127, 15); level 3 interpolates the tone gain between 32 and 48.
+//   level:  1     2     3     4     5     6     7     8
+//   dB:   -51.3 -47.3 -44.0 -40.0 -36.6 -33.1 -29.2 -25.7
+//   level:  9    10    11    12    13    14    15
+//   dB:   -22.0 -18.3 -14.6 -11.1  -7.6  -3.5   0.0
 // RX audio gets its own DAC gain back after the hang time (RADIO_SetModulation, RADIO_SetupRegisters).
-// Retune by editing the table and rebuilding.
+// To retune, rerun the sweep and edit the table.
 typedef struct {
     uint8_t tone_gain;  // BK4819 Tone1 tuning gain, 0-127
     uint8_t dac_gain;   // AF DAC gain, 0-15
@@ -239,9 +279,9 @@ typedef struct {
 
 static const CW_SidetoneStep_t s_sidetone[CW_SIDETONE_LEVEL_MAX + 1] = {
     {   0,  0 },  // level 0 = off
-    {   1,  0 }, {   2,  0 }, {   4,  0 }, {   8,  0 }, {  16,  0 }, {  32,  0 }, {  64,  0 },
-    { 127,  0 }, { 127,  3 }, { 127,  6 },
-    { 127,  8 }, { 127, 11 }, { 127, 13 }, { 127, 14 }, { 127, 15 },
+    {   4,  0 }, {  24,  0 }, {  41,  0 }, {  16,  1 }, {   4,  2 },  // 1-5
+    {   4,  3 }, {  24,  3 }, {  32,  4 }, {  64,  3 }, {  24, 12 },  // 6-10
+    {  48, 11 }, {  64, 12 }, {  96,  9 }, { 127, 11 }, { 127, 15 },  // 11-15
 };
 
 void CW_ApplySidetoneGain(void)
@@ -336,7 +376,7 @@ static void CW_KeyerInit()
     gCW_KeyerUsingSD1 = (key_input_mode & CW_KEY_FLAG_SIDE1) != 0;
     s_last_key_input_mode = key_input_mode;
     s_enable_keyer = true;
-    gCW_KeyerManagesPtt = true;
+    gCW_KeyerManagesPtt = CW_PttIsKey();
 }
 
 // --- Macro playback API implementation ---
@@ -647,9 +687,33 @@ void CW_PlaybackIndicatorDeadline(void)
     }
 }
 
+// Boot only. VCP_Init has just dropped the radio off the bus and come back, and
+// the host takes a few hundred ms to enumerate it again (100 ms attach debounce,
+// bus reset, descriptors, configuration). Wait until it has, as long as there is
+// a sign of one: every host resets the bus within the quiet window. With nothing
+// on the port that window is the whole wait; a key shorting D+/D- to ground looks
+// like bus resets too, and waits out the cap before the stuck-key check finds it.
+// millis() starts right after VCP_Init, so these are times since the bus came back.
+#define CW_USB_HOST_QUIET_MS  600u   // no bus reset by then: no host
+#define CW_USB_HOST_MAX_MS    2000u  // a host still not done by then fails the check
+
+void CW_WaitForUsbHost(void)
+{
+#ifdef ENABLE_USB
+    while (!VCP_HostActive()) {
+        const uint32_t now = millis();
+        if (now >= CW_USB_HOST_MAX_MS)
+            break;
+        if (now >= CW_USB_HOST_QUIET_MS && VCP_BusResetCount() == 0)
+            break;
+        SYSTEM_DelayMs(10);
+    }
+#endif
+}
+
 // Check keyer inputs before mode change
-// Returns true if inputs are valid (released), false to abort mode change
-bool CW_CheckKeyerInputs(uint8_t new_mode)
+// Returns CW_KEYCHECK_OK if inputs are valid (released), anything else to abort mode change
+CW_KeyCheck_t CW_CheckKeyerInputs(uint8_t new_mode)
 {    
     // hard deconfig, get all pins in a known state
     CW_KeyerDeinit();
@@ -667,13 +731,27 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
     if (new_mode & CW_KEY_FLAG_NO_KEYER
         && !uses_port_ground
         && !uses_usb_port) {
-        return true;
+        return CW_KEYCHECK_OK;
     }
 
     // Button-only modes don't need validation (no port pins to check)
     if (!uses_port_ground && !uses_usb_port) {
-        return true;
+        return CW_KEYCHECK_OK;
     }
+
+#ifdef ENABLE_USB
+    // A host on the USB port pulls D+ and D- low through its 15k resistors, which
+    // reads as both paddles held. Don't take the pins from it: that would drop the
+    // session (UV Studio writing the firmware assets, CHIRP) for a key that can't
+    // be there. Checked after CW_KeyerDeinit, which gives back pins a USB port
+    // mode was holding: only then can a host have the port.
+    if (uses_usb_port && VCP_HostActive()) {
+#if CW_KEYER_DEBUG
+        { static const char m[] = "USB host connected, USB port mode refused\r\n"; UART_Send(m, sizeof(m) - 1); }
+#endif
+        return CW_KEYCHECK_USB_HOST;
+    }
+#endif
 
 #if CW_KEYER_DEBUG
     UART_Send("Checking CW keyer inputs\r\n", 26);
@@ -754,14 +832,14 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
 #if CW_KEYER_DEBUG
         UART_Send("CW keyer inputs valid\r\n", 24);
 #endif
-        return true;
+        return CW_KEYCHECK_OK;
     }
 #if CW_KEYER_DEBUG
     UART_Send("CW keyer inputs stuck\r\n", 24);
 #endif
 
 
-    return false;
+    return CW_KEYCHECK_STUCK;
 }
 
 CW_Action_t ptt_action(void)
@@ -772,11 +850,11 @@ CW_Action_t ptt_action(void)
     if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) {
         // USB port: PTT is a straight key next to the USB key, for a proper roger
         // sent by hand. In USB Port Handkey either pin is one too; the paddle modes
-        // leave the pins to the keyer (see CW_HandleState).
+        // leave the pins to the keyer (see CW_HandleState). FMC keeps PTT for voice.
         bool tip = false, ring = false;
         if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_NO_KEYER)
             CW_ReadUSBPaddleRaw(&tip, &ring);
-        ptt = tip || ring || GPIO_IsPttPressed();
+        ptt = tip || ring || (CW_PttIsKey() && GPIO_IsPttPressed());
         if (CW_KeyInputLockedOut(ptt))
             ptt = false;
     } else if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_PORT_GROUND) {
@@ -1059,8 +1137,9 @@ CW_Action_t CW_HandleState(void)
     // roger can be sent by hand. It takes over whenever the paddle isn't keying an
     // element and keeps the carrier until it's released. It's decoded like HandKey,
     // and changing keys always ends the character: here when PTT takes over from the
-    // paddle, in HandkeyUnderPaddle when the paddle takes back over.
-    if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT)
+    // paddle, in HandkeyUnderPaddle when the paddle takes back over. In FMC, PTT
+    // stays the voice PTT instead.
+    if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) && CW_PttIsKey()
         && (s_last_handkey_ptt
             || (GPIO_IsPttPressed() && s_KeyerFSMState != CWK_STATE_ACTIVE_ELEMENT
                 && s_bug_state != BUG_STATE_DIT_ELEMENT && s_bug_state != BUG_STATE_DAH_HOLD))) {

@@ -166,6 +166,9 @@
     MENU_ITEM("CWrtyp",      MENU_CW_ROGER_TYPE )
     MENU_ITEM("CWbkin",      MENU_CW_BKIN       )
     MENU_ITEM("CWhang",      MENU_CW_HANG       )
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    MENU_ITEM("FMChng",      MENU_FMC_HANG      )
+#endif
     MENU_ITEM("CWdisp",      MENU_CW_DISPLAY    )
     MENU_ITEM("CWstat",      MENU_CW_STATIC     )
 #endif
@@ -188,6 +191,9 @@
     MENU_ITEM("BatCal",      MENU_BATCAL        ) // battery voltage calibration
     MENU_ITEM("BatTyp",      MENU_BATTYP        ) // battery type 1600/2200mAh
     MENU_ITEM("SetNav",      MENU_SET_NAV       ) // set navigation (LEFT / RIGHT or UP / DOWN)
+#ifdef ENABLE_CW_MODULATOR
+    MENU_ITEM("CWgnd",       MENU_CW_GND        ) // USB port ground tied to radio ground (K5 v3 / mod)
+#endif
     MENU_ITEM("Reset",       MENU_RESET         ) // might be better to move this to the hidden menu items ?
 
     MENU_ITEM("",                              0xff               ) // end of list - DO NOT delete or move this this
