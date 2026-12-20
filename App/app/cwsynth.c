@@ -21,6 +21,7 @@
 #include "app/cwmacro.h"
 #include "app/cwsynth.h"
 #include "driver/dacaudio.h"
+#include "fw_assets.h"
 
 #define RATE_HZ        32000u
 #define PHASE_PER_HZ   134218u               // 2^32 / RATE_HZ
@@ -36,7 +37,7 @@
 #define KEY_TX         0x02                  // ...and is the operator transmitting
 
 // One cycle, 64 points, +-2047. No interpolation: at 32 kHz it sounded the same.
-static const int16_t SINE[64] = {
+static const int16_t SINE[64] FW_ASSET = {
 	    0,   201,   399,   594,   783,   965,  1137,  1299,
 	 1447,  1582,  1702,  1805,  1891,  1959,  2008,  2037,
 	 2047,  2037,  2008,  1959,  1891,  1805,  1702,  1582,
@@ -47,7 +48,8 @@ static const int16_t SINE[64] = {
 	-1447, -1299, -1137,  -965,  -783,  -594,  -399,  -201,
 };
 
-// SINE copied to RAM at start, so the RAM loop's table reads skip flash wait states
+// SINE copied to RAM at start: the fill can't read the firmware assets, and the RAM
+// loop's table reads skip flash wait states
 static int16_t s_sine_ram[64];
 
 // How each fist times dits, dahs, the gaps between elements and the gaps between
@@ -106,7 +108,6 @@ typedef struct {
 	uint32_t word_gap;             // samples between words
 	uint8_t  pattern;              // the rest of the character: LSB first, 1 = dah
 	uint8_t  elements;             // elements left in it
-	volatile bool sending;
 
 	// How it sends
 	uint8_t  fist;                 // CWSYNTH_Fist_t
@@ -115,18 +116,22 @@ typedef struct {
 	uint32_t chirp_inc;            // the phase step its chirp starts off by
 } CWSYNTH_Voice_t;
 
-static CWSYNTH_Voice_t s_voices[CWSYNTH_VOICES];
-static int32_t s_acc[DACAUDIO_HALF_LEN];   // the voices' sum for one fill, before scaling
-static volatile uint16_t s_bias;           // DC offset, ramping to mid-scale and back
-static volatile bool s_stopping = false;
+// The synthesizer's state, in one struct so the code reaches it all off one address
+static struct {
+	volatile bool stopping;
 
-// Break-in: the operator's receiver, every voice but the sidetone, falls silent from
-// key-down until the hang time after key-up, as a transceiver's does
-static volatile uint32_t s_hang;           // samples
-static volatile bool s_tx_keyed;           // the operator's key is down
-static volatile uint32_t s_rx_open_at;     // when the receiver comes back after it lets go
-static volatile uint32_t s_rendered;       // the time of the last fill
-static uint16_t s_rx_level = RX_FULL;
+	// Break-in: the operator's receiver, every voice but the sidetone, falls silent from
+	// key-down until the hang time after key-up, as a transceiver's does
+	volatile bool tx_keyed;            // the operator's key is down
+	uint16_t rx_level;
+	volatile uint16_t bias;            // DC offset, ramping to mid-scale and back
+	volatile uint32_t hang;            // samples
+	volatile uint32_t rx_open_at;      // when the receiver comes back after the key lets go
+	volatile uint32_t rendered;        // the time of the last fill
+
+	CWSYNTH_Voice_t voices[CWSYNTH_VOICES];
+	int32_t acc[DACAUDIO_HALF_LEN];    // the voices' sum for one fill, before scaling
+} s;
 
 // A voice at a steady level: the loop the CPU budget rests on. It sits in a .data
 // section, which startup copies to RAM with the rest of .data, so its fetches skip
@@ -183,7 +188,6 @@ static void NextStep(CWSYNTH_Voice_t *v)
 		const char c = *v->text;
 		if (c == '\0') {
 			v->text = NULL;
-			v->sending = false;
 			return;
 		}
 		v->text++;
@@ -230,9 +234,9 @@ static void RenderVoice(CWSYNTH_Voice_t *v, uint32_t time, bool audible)
 				const uint8_t flags = v->key_flags[t];
 				v->key = flags & KEY_DOWN;
 				if (flags & KEY_TX) {
-					s_tx_keyed = v->key;
+					s.tx_keyed = v->key;
 					if (!v->key) {
-						s_rx_open_at = time + i + s_hang;
+						s.rx_open_at = time + i + s.hang;
 					}
 				}
 				v->key_tail = (t + 1) & (KEY_QUEUE - 1);
@@ -249,18 +253,16 @@ static void RenderVoice(CWSYNTH_Voice_t *v, uint32_t time, bool audible)
 			v->chirp_left--;
 		}
 
-		if (v->key ? v->env < ENV_STEPS : v->env > 0) {
+		if (v->env != (v->key ? ENV_STEPS : 0)) {
 			// an edge: one step of the ramp
 			if (count > ENV_CHUNK) {
 				count = ENV_CHUNK;
 			}
-			v->env = v->key ? v->env + 1 : v->env - 1;
-			const int32_t gain = ((uint32_t)v->gain * EDGE[v->env]) >> 12;
-			if (gain && audible) {
-				Held(s_acc + i, count, &v->phase, inc, gain);
-			}
-		} else if (v->key && audible) {
-			Held(s_acc + i, count, &v->phase, inc, v->gain);
+			v->env += v->key ? 1 : -1;
+		}
+		const int32_t gain = ((uint32_t)v->gain * EDGE[v->env]) >> 12;
+		if (gain && audible) {
+			Held(s.acc + i, count, &v->phase, inc, gain);
 		}
 		// shut: nothing to add, and the phase can wander
 
@@ -274,20 +276,20 @@ static void RenderVoice(CWSYNTH_Voice_t *v, uint32_t time, bool audible)
 	}
 }
 
-static uint16_t Clamp(int32_t s)
+static uint16_t Clamp(int32_t out)
 {
-	return (s < 0) ? 0 : (s > 4095) ? 4095 : (uint16_t)s;
+	return (out < 0) ? 0 : (out > 4095) ? 4095 : (uint16_t)out;
 }
 
 static void Fill(uint16_t *buf, uint32_t time)
 {
-	const bool stopping = s_stopping;
+	const bool stopping = s.stopping;
 	bool sounding = false;
 
 	// The operator is sending: down, between elements within the hang time, or about
 	// to key down in this fill
-	CWSYNTH_Voice_t *const side = &s_voices[CWSYNTH_SIDETONE];
-	bool tx = s_tx_keyed || (int32_t)(s_rx_open_at - time) > 0;
+	CWSYNTH_Voice_t *const side = &s.voices[CWSYNTH_SIDETONE];
+	bool tx = s.tx_keyed || (int32_t)(s.rx_open_at - time) > 0;
 	for (uint8_t t = side->key_tail; t != side->key_head; t = (t + 1) & (KEY_QUEUE - 1)) {
 		if ((side->key_flags[t] & (KEY_DOWN | KEY_TX)) == (KEY_DOWN | KEY_TX)
 			&& (int32_t)(side->key_time[t] - (time + DACAUDIO_HALF_LEN)) < 0) {
@@ -295,93 +297,82 @@ static void Fill(uint16_t *buf, uint32_t time)
 		}
 	}
 
-	memset(s_acc, 0, sizeof(s_acc));
-	for (CWSYNTH_Voice_t *v = s_voices; v < s_voices + CWSYNTH_VOICES; v++) {
+	memset(s.acc, 0, sizeof(s.acc));
+	for (CWSYNTH_Voice_t *v = s.voices; v < s.voices + CWSYNTH_VOICES; v++) {
 		if (stopping) {
 			v->key = false;
 			v->text = NULL;
-			v->sending = false;
 			v->key_tail = v->key_head;
 		}
 		// the receive voices first, the sidetone below
 		if (v != side) {
-			RenderVoice(v, time, !(tx && s_rx_level == 0));
+			RenderVoice(v, time, !(tx && s.rx_level == 0));
 			sounding |= v->env != 0;
 		}
 	}
 
 	// The receiver fades out under the operator's sending and back in after the hang
-	if (tx || s_rx_level != RX_FULL) {
-		uint16_t level = s_rx_level;
+	if (tx || s.rx_level != RX_FULL) {
+		uint16_t level = s.rx_level;
 		for (uint32_t i = 0; i < DACAUDIO_HALF_LEN; i++) {
 			if (tx) {
 				level = (level > RX_STEP) ? level - RX_STEP : 0;
 			} else {
 				level = (level + RX_STEP < RX_FULL) ? level + RX_STEP : RX_FULL;
 			}
-			s_acc[i] = (s_acc[i] >> 12) * level;
+			s.acc[i] = (s.acc[i] >> 12) * level;
 		}
-		s_rx_level = level;
+		s.rx_level = level;
 	}
 	RenderVoice(side, time, true);
 	sounding |= side->env != 0;
-	s_rendered = time;
+	s.rendered = time;
 
 	// The output ramps up to mid-scale at start, and down to 0 once a stop has
 	// let every voice close
-	uint16_t bias = s_bias;
-	const bool down = stopping && !sounding;
-	if (bias == DACAUDIO_MID && !down) {
-		for (uint32_t i = 0; i < DACAUDIO_HALF_LEN; i++) {
-			buf[i] = Clamp(DACAUDIO_MID + (s_acc[i] >> 12));
+	uint32_t bias = s.bias;
+	const uint32_t target = (stopping && !sounding) ? 0 : DACAUDIO_MID;
+	for (uint32_t i = 0; i < DACAUDIO_HALF_LEN; i++) {
+		if (bias != target) {
+			bias += target ? 1 : -1;
 		}
-	} else {
-		for (uint32_t i = 0; i < DACAUDIO_HALF_LEN; i++) {
-			if (down) {
-				if (bias > 0) {
-					bias--;
-				}
-			} else if (bias < DACAUDIO_MID) {
-				bias++;
-			}
-			buf[i] = Clamp(bias + (s_acc[i] >> 12));
-		}
-		s_bias = bias;
+		buf[i] = Clamp(bias + (s.acc[i] >> 12));
 	}
+	s.bias = bias;
 }
 
 void CWSYNTH_Start(void)
 {
-	s_stopping = false;   // turns around a stop still ramping down
+	s.stopping = false;   // turns around a stop still ramping down
 	if (DACAUDIO_IsRunning()) {
 		return;
 	}
-	memcpy(s_sine_ram, SINE, sizeof(s_sine_ram));
-	memset(s_voices, 0, sizeof(s_voices));
-	s_bias = 0;
-	s_tx_keyed = false;
-	s_rx_open_at = 0;
-	s_rendered = 0;
-	s_rx_level = RX_FULL;
+	FW_ASSETS_COPY(s_sine_ram, SINE);
+	memset(s.voices, 0, sizeof(s.voices));
+	s.bias = 0;
+	s.tx_keyed = false;
+	s.rx_open_at = 0;
+	s.rendered = 0;
+	s.rx_level = RX_FULL;
 	DACAUDIO_Start(Fill, RATE_HZ);
 }
 
 void CWSYNTH_Stop(void)
 {
 	if (DACAUDIO_IsRunning()) {
-		s_stopping = true;
+		s.stopping = true;
 	}
 }
 
 void CWSYNTH_StopNow(void)
 {
 	DACAUDIO_Stop();
-	s_stopping = false;
+	s.stopping = false;
 }
 
 void CWSYNTH_Tick10ms(void)
 {
-	if (s_stopping && s_bias == 0) {
+	if (s.stopping && s.bias == 0) {
 		CWSYNTH_StopNow();
 	}
 }
@@ -391,29 +382,28 @@ bool CWSYNTH_IsRunning(void)
 	return DACAUDIO_IsRunning();
 }
 
+// Set while the voice is quiet, so the fill needn't be held off
 void CWSYNTH_SetFist(uint8_t voice, CWSYNTH_Fist_t fist, uint8_t chirp_hz)
 {
-	CWSYNTH_Voice_t *v = &s_voices[voice];
+	CWSYNTH_Voice_t *v = &s.voices[voice];
 
-	DACAUDIO_Lock();
 	v->fist = fist;
 	v->chirp_inc = chirp_hz * PHASE_PER_HZ;
-	DACAUDIO_Unlock();
 }
 
 void CWSYNTH_SetHang(uint16_t hang_ms)
 {
-	s_hang = hang_ms * (RATE_HZ / 1000u);
+	s.hang = hang_ms * (RATE_HZ / 1000u);
 }
 
 bool CWSYNTH_Transmitting(void)
 {
-	return s_tx_keyed || (int32_t)(s_rx_open_at - s_rendered) > 0;
+	return s.tx_keyed || (int32_t)(s.rx_open_at - s.rendered) > 0;
 }
 
 void CWSYNTH_SetVoice(uint8_t voice, uint16_t pitch_hz, uint16_t gain)
 {
-	CWSYNTH_Voice_t *v = &s_voices[voice];
+	CWSYNTH_Voice_t *v = &s.voices[voice];
 
 	v->inc = pitch_hz * PHASE_PER_HZ;
 	v->gain = gain;
@@ -421,7 +411,7 @@ void CWSYNTH_SetVoice(uint8_t voice, uint16_t pitch_hz, uint16_t gain)
 
 void CWSYNTH_Key(uint8_t voice, bool down, bool transmit)
 {
-	CWSYNTH_Voice_t *v = &s_voices[voice];
+	CWSYNTH_Voice_t *v = &s.voices[voice];
 	const uint8_t head = v->key_head;
 	const uint8_t next = (head + 1) & (KEY_QUEUE - 1);
 
@@ -436,7 +426,7 @@ void CWSYNTH_Key(uint8_t voice, bool down, bool transmit)
 
 void CWSYNTH_Send(uint8_t voice, const char *text, uint8_t wpm, uint8_t eff_wpm)
 {
-	CWSYNTH_Voice_t *v = &s_voices[voice];
+	CWSYNTH_Voice_t *v = &s.voices[voice];
 	const uint32_t unit = DIT_SAMPLES / wpm;
 
 	// Stopped, it would never finish
@@ -461,22 +451,20 @@ void CWSYNTH_Send(uint8_t voice, const char *text, uint8_t wpm, uint8_t eff_wpm)
 	v->key = false;
 	v->left = 1;   // the first element starts with the next fill
 	v->key_tail = v->key_head;
-	v->sending = true;
 	DACAUDIO_Unlock();
 }
 
 void CWSYNTH_Cancel(uint8_t voice)
 {
-	CWSYNTH_Voice_t *v = &s_voices[voice];
+	CWSYNTH_Voice_t *v = &s.voices[voice];
 
 	DACAUDIO_Lock();
 	v->text = NULL;
 	v->key = false;
-	v->sending = false;
 	DACAUDIO_Unlock();
 }
 
 bool CWSYNTH_IsSending(uint8_t voice)
 {
-	return s_voices[voice].sending;
+	return *(const char *volatile *)&s.voices[voice].text != NULL;   // the fill clears it
 }

@@ -136,23 +136,28 @@ bool DACAUDIO_IsRunning(void)
 // the half playing plays two half buffers from now
 uint32_t DACAUDIO_EventTime(void)
 {
-	NVIC_DisableIRQ(DMA1_Channel2_3_IRQn);
+	DACAUDIO_Lock();
 	const uint32_t left = LL_DMA_GetDataLength(DMA1, DMA_CHANNEL);
 	uint32_t next = s_next_time;
 	if (LL_DMA_IsActiveFlag_HT3(DMA1) || LL_DMA_IsActiveFlag_TC3(DMA1)) {
 		next += DACAUDIO_HALF_LEN;   // a fill is due, and its block comes before ours
 	}
-	NVIC_EnableIRQ(DMA1_Channel2_3_IRQn);
+	DACAUDIO_Unlock();
 
-	return next + (2 * DACAUDIO_HALF_LEN - left) % DACAUDIO_HALF_LEN;
+	uint32_t played = 2 * DACAUDIO_HALF_LEN - left;
+	while (played >= DACAUDIO_HALF_LEN) {
+		played -= DACAUDIO_HALF_LEN;
+	}
+	return next + played;
 }
 
-void DACAUDIO_Lock(void)
+// Out of line: inlined, with its barriers, each takes more room than a call
+__attribute__((noinline)) void DACAUDIO_Lock(void)
 {
 	NVIC_DisableIRQ(DMA1_Channel2_3_IRQn);
 }
 
-void DACAUDIO_Unlock(void)
+__attribute__((noinline)) void DACAUDIO_Unlock(void)
 {
 	NVIC_EnableIRQ(DMA1_Channel2_3_IRQn);
 }

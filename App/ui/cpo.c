@@ -23,6 +23,7 @@
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "font.h"
+#include "fw_assets.h"
 #include "settings.h"
 #include "app/cpo.h"
 #include "app/cpocall.h"
@@ -113,9 +114,7 @@ static void DisplayPopup(void)
 		return;
 	}
 	// clear the sides the box leaves, where the drill's big text would show
-	for (uint8_t line = 1; line <= 5; line++) {
-		memset(gFrameBuffer[line], 0, sizeof(gFrameBuffer[line]));
-	}
+	memset(gFrameBuffer + 1, 0, 5 * sizeof(gFrameBuffer[0]));
 	UI_DrawCWPopupBox(popup.title, popup.confirm);
 	UI_PrintString(popup.value, 9, 118, 3, 8);
 	if (popup.confirm) {
@@ -125,22 +124,9 @@ static void DisplayPopup(void)
 	DrawKey(popup.key, 12, 28);   // level with the value
 }
 
-// Plain practice and the callsign drills: your sending, and the drill's call, result
-// and score
-static void DisplayDrill(char *text, uint8_t text_len)
+// The callsign drills: the call over your copy of it, the result and the score
+static void DisplayDrill(char *text)
 {
-	const bool drill = gCW_CpoCallMode != CPO_CALL_MODE_OFF;
-
-	if (text_len > 0) {
-		if (drill)
-			UI_PrintStringCWLarge(text, UI_CW_LARGE_PITCH, 3);
-		else
-			UI_PrintStringCW(text, 0, 0, 3);
-	}
-	if (!drill) {
-		return;
-	}
-
 	// One cell in from the left edge like the keyed line, so each character sits
 	// above its copy
 	char call_line[CPO_CALL_LINE_SIZE];
@@ -160,17 +146,14 @@ static void DisplayDrill(char *text, uint8_t text_len)
 }
 
 #ifdef ENABLE_FEAT_NR7Y_CPO_QSO
-// The QSO drill: your sending, how to start until it knows your call, and QSOs logged
-// and failed where the drills keep their score
-static void DisplayQso(char *text, uint8_t text_len)
+// The QSO drill: how to start until it knows your call, and QSOs logged and failed
+// where the drills keep their score
+static void DisplayQso(char *text)
 {
 	char line[CPO_QSO_LINE_SIZE];
 
 	if (CPO_Qso_GetHint(line)) {
 		UI_PrintStringSmallNormal(line, 0, 127, 1);
-	}
-	if (text_len > 0) {
-		UI_PrintStringCWLarge(text, UI_CW_LARGE_PITCH, 3);
 	}
 	sprintf_(text, "%u/%u", gCW_CpoQsoLogged, gCW_CpoQsoFailed);
 	UI_PrintStringSmallNormal(text, SCORE_START, SCORE_END, 6);
@@ -180,16 +163,18 @@ static void DisplayQso(char *text, uint8_t text_len)
 }
 #endif
 
+#define CPO_TITLE_SIZE 15
+#define SOLO_START     4    // centers a full line of UI_CW_LARGE_MAX_LEN characters
+
 void UI_DisplayCPO(void)
 {
 	char String[24];
-	const bool drill = gCW_CpoCallMode != CPO_CALL_MODE_OFF;
-	// Drills use the frequency-sized font, which a callsign and its copy fit in easily;
-	// plain practice keeps the narrower one so more free-form sending stays in view.
-	// Drill lines start one cell in, so one character fewer fits.
-	const uint8_t tx_len = CW_GetTxDisplayTail(String, drill ? UI_CW_LARGE_MAX_LEN : 17);
+	// The callsign drills show two big lines, the call over your copy, both one cell in.
+	// Plain practice and the QSO drill have only your sending: it goes midway between
+	// the two, on lines 2-3, and the full width fits a character more.
+	const bool calls = CPO_Call_IsDrill();
 
-	static const char *const titles[CPO_CALL_MODE_COUNT] = {
+	static const char titles[CPO_CALL_MODE_COUNT][CPO_TITLE_SIZE] FW_ASSET = {
 		"Code Practice", "Send Callsigns", "Copy Callsigns",
 #ifdef ENABLE_FEAT_NR7Y_CPO_QSO
 		"QSO Drill (%s)",   // its difficulty
@@ -204,18 +189,27 @@ void UI_DisplayCPO(void)
 		ST7565_BlitFullScreen();
 		return;
 	}
+	char title[CPO_TITLE_SIZE + 4];   // with the difficulty in it
 #ifdef ENABLE_FEAT_NR7Y_CPO_QSO
-	char title[CPO_QSO_LINE_SIZE];
-	sprintf_(title, titles[gCW_CpoCallMode], CPO_Qso_DifficultyName());
-	UI_PrintStringSmallNormal(title, 0, 127, 0);
-	if (gCW_CpoCallMode == CPO_CALL_MODE_QSO) {
-		DisplayQso(String, tx_len);
-	} else {
-		DisplayDrill(String, tx_len);
-	}
+	char format[CPO_TITLE_SIZE];
+	FW_ASSETS_STRCPY(format, titles, gCW_CpoCallMode);
+	sprintf_(title, format, CPO_Qso_DifficultyName());
 #else
-	UI_PrintStringSmallNormal(titles[gCW_CpoCallMode], 0, 127, 0);
-	DisplayDrill(String, tx_len);
+	FW_ASSETS_STRCPY(title, titles, gCW_CpoCallMode);
+#endif
+	UI_PrintStringSmallNormal(title, 0, 127, 0);
+
+	// the length asked for counts the NUL
+	if (CW_GetTxDisplayTail(String, calls ? UI_CW_LARGE_MAX_LEN : UI_CW_LARGE_MAX_LEN + 1)) {
+		UI_PrintStringCWLarge(String, calls ? UI_CW_LARGE_PITCH : SOLO_START, calls ? 3 : 2);
+	}
+	if (calls) {
+		DisplayDrill(String);
+	}
+#ifdef ENABLE_FEAT_NR7Y_CPO_QSO
+	else if (gCW_CpoCallMode == CPO_CALL_MODE_QSO) {
+		DisplayQso(String);
+	}
 #endif
 	DisplayPopup();
 

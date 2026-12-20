@@ -26,6 +26,7 @@
 #include "app/cwsynth.h"
 #include "driver/millis.h"
 #include "external/printf/printf.h"
+#include "fw_assets.h"
 #include "misc.h"
 #include "settings.h"
 
@@ -86,7 +87,19 @@ typedef enum {
 	NOTICE_LEFT,
 	NOTICE_LOGGED,
 	NOTICE_NOT_LOGGED,
+	NOTICE_HINT,    // how to start, not a notice of its own
 } CPO_QsoNotice_t;
+
+// Each notice's text, taking your call or the one logged
+static const char NOTICES[][CPO_QSO_LINE_SIZE] FW_ASSET = {
+	[NOTICE_DOUBLED]    = "Doubled: unheard",
+	[NOTICE_OP]         = "Op %s",
+	[NOTICE_NO_CALL]    = "DE your call?",
+	[NOTICE_LEFT]       = "No callers left",
+	[NOTICE_LOGGED]     = "Logged %s",
+	[NOTICE_NOT_LOGGED] = "Not logged",
+	[NOTICE_HINT]       = "CQ DE your call K",
+};
 
 // What an over said, as far as the station cares
 typedef struct {
@@ -95,49 +108,110 @@ typedef struct {
 	const char *op;          // your name, after NAME or OP
 	const char *greet;       // GM, GA, GE or GD
 	const char *end;         // K, KN or BK at the end, to answer in kind
+	uint32_t said;           // SAID_ bits
 	uint8_t best[PILE_MAX];  // each caller: edit distance from its call to your nearest callsign, 0xFF for none
 	uint8_t partial;         // the callers whose call holds part of one you sent: K7?, XYZ?, 7XY
-	bool cq;                 // CQ, or QRZ between QSOs
-	bool special;            // a CQ for POTA, SOTA, WWFF, a contest or field day
-	bool ask;                // a request to repeat: ?, AGN or PSE RPT
-	bool ask_name, ask_qth, ask_rst;
-	bool rst;                // you sent a report
-	bool rst_599;            // ...a contest one, 599 or 5NN
-	bool cut;                // ...in cut numbers
-	bool qth;                // you sent QTH
-	bool sign;               // 73 or SK
-	bool qrs, qrq;           // slower, faster
-	bool chat;               // RIG, ANT, WX or PWR: you're ragchewing
-	bool ditdit;             // it ends in EE or E E
 } CPO_QsoOver_t;
 
-// Names and QTHs it picks from. QTHs go by call area for US calls, and by prefix,
-// in the order of cpocall.c's DX_PREFIXES, for DX.
-static const char NAMES[] =
-	"BOB JIM TOM BILL JOHN MIKE DAVE ED AL JOE DON KEN RON RICK STEVE GARY PAUL MARK "
-	"DAN PETE SAM ANN SUE LIZ KAY DEB JAN PAT HANK BUD WALT FRED HAL GUS LOU ART RAY "
-	"NED TED CHUCK";
-static const char *const US_QTH[10] = {
-	"DENVER CO|ST PAUL MN|OMAHA NE|WICHITA KS",
-	"BOSTON MA|PORTLAND ME|HARTFORD CT|BURLINGTON VT",
-	"ALBANY NY|BUFFALO NY|TRENTON NJ",
-	"PITTSBURGH PA|ERIE PA|BALTIMORE MD|DOVER DE",
-	"ATLANTA GA|RALEIGH NC|NASHVILLE TN|TAMPA FL|RICHMOND VA",
-	"AUSTIN TX|TULSA OK|LITTLE ROCK AR|SANTA FE NM",
-	"FRESNO CA|SAN DIEGO CA|SACRAMENTO CA",
-	"BOISE ID|SEATTLE WA|TUCSON AZ|RENO NV|BOZEMAN MT",
-	"DAYTON OH|DETROIT MI|CHARLESTON WV",
-	"MADISON WI|PEORIA IL|GARY IN",
+// What it says, in the firmware assets (external flash): read through PickFrom and
+// FW_ASSETS_ReadStr only, never directly. Without the assets they read as empty, and
+// it says nothing for them.
+
+// Lists it picks one item of at random, split by |: repeat an item to favor it, and an
+// empty one says nothing. The first ten are US QTHs, by call area.
+typedef enum {
+	LIST_US_QTH = 0,
+	LIST_RST = LIST_US_QTH + 10,
+	LIST_CHAT,                  // its six, said in order
+	LIST_RIG,
+	LIST_CHAT_ANT,
+	LIST_ANT,
+	LIST_CHAT_WX,
+	LIST_WX,
+	LIST_QTH,
+	LIST_TU,
+	LIST_PSE_QRS,
+	LIST_UR_RST,
+	LIST_NAME,
+	LIST_OVER,
+	LIST_ROGER,
+	LIST_GREET,
+	LIST_OM,
+	LIST_TNX_RPT,
+	LIST_TNX_CALL,
+	LIST_BREAK,
+	LIST_HW,
+	LIST_TURN,
+	LIST_DITDIT,
+	LIST_BYE_BRIEF,
+	LIST_ROGER_73,
+	LIST_ROGER_ONLY,
+	LIST_TNX_QSO,
+	LIST_73,
+	LIST_SIGN_OFF,
+	LIST_COUNT,
+} CPO_QsoList_t;
+
+#define LIST_SIZE 56   // the longest, with its NUL
+
+static const char LISTS[LIST_COUNT][LIST_SIZE] FW_ASSET = {
+	[LIST_US_QTH + 0] = "DENVER CO|ST PAUL MN|OMAHA NE|WICHITA KS",
+	[LIST_US_QTH + 1] = "BOSTON MA|PORTLAND ME|HARTFORD CT|BURLINGTON VT",
+	[LIST_US_QTH + 2] = "ALBANY NY|BUFFALO NY|TRENTON NJ",
+	[LIST_US_QTH + 3] = "PITTSBURGH PA|ERIE PA|BALTIMORE MD|DOVER DE",
+	[LIST_US_QTH + 4] = "ATLANTA GA|RALEIGH NC|NASHVILLE TN|TAMPA FL|RICHMOND VA",
+	[LIST_US_QTH + 5] = "AUSTIN TX|TULSA OK|LITTLE ROCK AR|SANTA FE NM",
+	[LIST_US_QTH + 6] = "FRESNO CA|SAN DIEGO CA|SACRAMENTO CA",
+	[LIST_US_QTH + 7] = "BOISE ID|SEATTLE WA|TUCSON AZ|RENO NV|BOZEMAN MT",
+	[LIST_US_QTH + 8] = "DAYTON OH|DETROIT MI|CHARLESTON WV",
+	[LIST_US_QTH + 9] = "MADISON WI|PEORIA IL|GARY IN",
+	[LIST_RST]        = "599|589|579|579|569|559|559|549|449|459",
+	[LIST_CHAT]       = "= RIG",
+	[LIST_RIG]        = "IC7300|K3|FT991|KX2|TS590|FTDX10|IC705|HOMEBREW",
+	[LIST_CHAT_ANT]   = "ES ANT",
+	[LIST_ANT]        = "DIPOLE|VERTICAL|YAGI|EFHW|LOOP|G5RV|HEXBEAM",
+	[LIST_CHAT_WX]    = "= WX",
+	[LIST_WX]         = "SUNNY|CLOUDY|RAIN|SNOW|WINDY|FOGGY",
+	[LIST_QTH]        = "QTH",
+	[LIST_TU]         = "TU",
+	[LIST_PSE_QRS]    = "PSE QRS",
+	[LIST_UR_RST]     = "UR RST|UR|RST",
+	[LIST_NAME]       = "NAME|OP|NAME HR",
+	[LIST_OVER]       = "(|(|K|\x02",
+	[LIST_ROGER]      = "R R|R|",
+	[LIST_GREET]      = "GM|GA|GE|",
+	[LIST_OM]         = "OM|",
+	[LIST_TNX_RPT]    = "TNX FER CALL|TNX FER RPT|TU FER CALL",
+	[LIST_TNX_CALL]   = "TNX FER CALL|TU FER CALL",
+	[LIST_BREAK]      = "=|",
+	[LIST_HW]         = "HW?|HW CPY?|=",
+	[LIST_TURN]       = "(|K|\x02",
+	[LIST_DITDIT]     = "EE|E E|73 EE|TU EE",
+	[LIST_BYE_BRIEF]  = "73 EE|TU 73 EE|TU EE|73 TU EE|E E",
+	[LIST_ROGER_73]   = "R R|R|R R TU",
+	[LIST_ROGER_ONLY] = "R",
+	[LIST_TNX_QSO]    = "TNX FER QSO|TNX FER FB QSO|TU FER QSO|FB",
+	[LIST_73]         = "73 GL|73 ES GL|73 CUL|HPE CUAGN 73|GL 73",
+	[LIST_SIGN_OFF]   = "EE|E E|TU EE|EE",
 };
-static const char DX_QTH[] =
-	"TORONTO ON|OTTAWA ON|LONDON|LEEDS|MUNICH|BERLIN|LYON|ROME|MADRID|TOKYO|OSAKA|"
-	"SYDNEY|AUCKLAND|SAO PAULO|CORDOBA|BRUSSELS|UTRECHT|HELSINKI|STOCKHOLM|OSLO|"
-	"PRAGUE|WARSAW|BUDAPEST|BUCHAREST|MOSCOW|ZAGREB|LJUBLJANA|DUBLIN";
-static const char RSTS[] = "599 589 579 579 569 559 559 549 449 459";
-static const char RIGS[] = "IC7300|K3|FT991|KX2|TS590|FTDX10|IC705|HOMEBREW";
-static const char ANTS[] = "DIPOLE|VERTICAL|YAGI|EFHW|LOOP|G5RV|HEXBEAM";
-static const char WX[] = "SUNNY|CLOUDY|RAIN|SNOW|WINDY|FOGGY";
-static const char *const DIFFICULTY_NAMES[CW_QSO_DIFFICULTIES] = {"Easy", "Medium", "Hard"};
+
+static const char NAMES[][6] FW_ASSET = {
+	"BOB", "JIM", "TOM", "BILL", "JOHN", "MIKE", "DAVE", "ED", "AL", "JOE",
+	"DON", "KEN", "RON", "RICK", "STEVE", "GARY", "PAUL", "MARK", "DAN", "PETE",
+	"SAM", "ANN", "SUE", "LIZ", "KAY", "DEB", "JAN", "PAT", "HANK", "BUD",
+	"WALT", "FRED", "HAL", "GUS", "LOU", "ART", "RAY", "NED", "TED", "CHUCK",
+};
+
+// By prefix, in the order of cpocall.c's DX_PREFIXES
+static const char DX_QTH[][11] FW_ASSET = {
+	"TORONTO ON", "OTTAWA ON", "LONDON", "LEEDS", "MUNICH", "BERLIN",
+	"LYON", "ROME", "MADRID", "TOKYO", "OSAKA", "SYDNEY",
+	"AUCKLAND", "SAO PAULO", "CORDOBA", "BRUSSELS", "UTRECHT", "HELSINKI",
+	"STOCKHOLM", "OSLO", "PRAGUE", "WARSAW", "BUDAPEST", "BUCHAREST",
+	"MOSCOW", "ZAGREB", "LJUBLJANA", "DUBLIN",
+};
+
+static const char DIFFICULTY_NAMES[CW_QSO_DIFFICULTIES][8] = {"Easy", "Medium", "Hard"};
 
 // What each difficulty puts on the air. Each station rolls its own within these.
 typedef struct {
@@ -185,54 +259,55 @@ typedef struct {
 	bool lid;                // it calls over whoever you come back to
 } CPO_QsoStation_t;
 
-static CPO_QsoState_t s_state = QSO_IDLE;
-static CPO_QsoState_t s_after;     // the state once the station has done sending
-static bool s_reply_due = false;   // what it says next is ready, and waits out its reaction time
-static bool s_speaking = false;
-static uint16_t s_reply_10ms;
-static uint16_t s_wait_10ms;       // silence in a waiting state
-static bool s_prompted;            // it has already asked once while waiting on your report
-static bool s_quick;               // a POTA, SOTA, contest or field day CQ: it answers fast
-static bool s_brief;               // you answered without name or QTH: it keeps to RST and state
-static bool s_cut;                 // it sends its report in cut numbers
-static char s_end[3];              // how you ended your over: K, KN, BK or nothing
+// The drill's state. One struct, with the bytes first, so the code reaches all of it off
+// one address, in short instructions.
+static struct {
+	CPO_QsoState_t state;
+	CPO_QsoState_t after;      // the state once the station has done sending
+	bool reply_due;            // what it says next is ready, and waits out its reaction time
+	bool speaking;
+	bool prompted;             // it has already asked once while waiting on your report
+	bool quick;                // a POTA, SOTA, contest or field day CQ: it answers fast
+	bool brief;                // you answered without name or QTH: it keeps to RST and state
+	bool cut;                  // it sends its report in cut numbers
+	uint8_t missed;            // the callers that were sending over your over
+	uint8_t activity;
+	uint8_t quiet_10ms;
+	uint8_t rate;
+	uint8_t rate_10ms;
+	uint8_t over_len;
+	bool over_heard;           // the over has been acted on; more keying adds to it
+	bool word_done;            // a prosign ended the word: the next character starts one
+	uint8_t tok_count;
+	uint8_t say_len;
+	CPO_QsoNotice_t notice;
+	uint8_t notice_10ms;
 
-static CPO_QsoStation_t s_pile[PILE_MAX];   // on station i + 1's synthesizer voice
-static CPO_QsoStation_t *s_st;     // the station you're working, NULL until you come back to one
-static uint16_t s_tail_10ms;       // after a QSO, the silence before the pile calls
-static uint16_t s_drain_10ms;
-static uint8_t s_missed;           // the callers that were sending over your over
-static uint8_t s_activity;
-static uint8_t s_quiet_10ms;
-static uint8_t s_rate;
-static uint8_t s_rate_10ms;
+	uint16_t reply_10ms;
+	uint16_t wait_10ms;        // silence in a waiting state
+	uint16_t tail_10ms;        // after a QSO, the silence before the pile calls
+	uint16_t drain_10ms;
+
+	CPO_QsoStation_t *st;      // the station you're working, NULL until you come back to one
+	uint32_t last_char_ms;
+
+	char end[3];               // how you ended your over: K, KN, BK or nothing
+	char greet[3];
+	char rst[4];               // its report to you
+	char my[CALL_SIZE];        // yours, from your last CQ
+	char name[NAME_SIZE];      // the worked station's
+	char qth[QTH_SIZE];
+	char op[NAME_SIZE];        // your name, if you sent it
+	char logged[CALL_SIZE];    // the call a "Logged" notice names, kept: the station
+	                           // has gone, and its slot may take a newcomer
+	char over[OVER_SIZE];
+	char say[SAY_SIZE];
+	const char *tok[TOKENS_MAX];
+	CPO_QsoStation_t pile[PILE_MAX];   // on station i + 1's synthesizer voice
+} s;
 
 #define VOICE(st) (CWSYNTH_STATION + (st)->slot)
 #define BIT(st)   (1u << (st)->slot)
-
-static char s_over[OVER_SIZE];
-static uint8_t s_over_len = 0;
-static bool s_over_heard = false;  // the over has been acted on; more keying adds to it
-static bool s_word_done = false;   // a prosign ended the word: the next character starts one
-static uint32_t s_last_char_ms;
-static const char *s_tok[TOKENS_MAX];
-static uint8_t s_tok_count;
-
-static char s_say[SAY_SIZE];
-static uint8_t s_say_len;
-
-static char s_my[CALL_SIZE];       // yours, from your last CQ
-static char s_name[NAME_SIZE];     // the worked station's
-static char s_qth[QTH_SIZE];
-static char s_rst[4];              // its report to you
-static char s_op[NAME_SIZE];       // your name, if you sent it
-static char s_greet[3];
-
-static CPO_QsoNotice_t s_notice;
-static char s_logged[CALL_SIZE];   // the call a "Logged" notice names, kept: the station
-                                   // has gone, and its slot may take a newcomer
-static uint8_t s_notice_10ms = 0;
-
 
 // QSOs logged (the station signed) and failed (it left, gave up on you, or you left it)
 uint16_t gCW_CpoQsoLogged = 0;
@@ -255,7 +330,7 @@ static bool Is(const char *a, const char *b)
 }
 
 // How OneOf matches a word against its list
-enum { WORD = 0, PREFIX, WITHIN };
+enum { WORD = 1, PREFIX, WITHIN };
 
 // t is one of the words in list (split by |), starts with one, or holds one within it
 static bool OneOf(const char *t, const char *list, uint8_t how)
@@ -263,7 +338,7 @@ static bool OneOf(const char *t, const char *list, uint8_t how)
 	char item[8];
 
 	for (;;) {
-		uint8_t len = 0;
+		unsigned len = 0;
 		while (*list && *list != '|') {
 			item[len++] = *list++;
 		}
@@ -278,39 +353,83 @@ static bool OneOf(const char *t, const char *list, uint8_t how)
 	}
 }
 
-static uint8_t CountItems(const char *list, char sep)
+// What a word of your over can be, a bit each. The first ones are its lists in
+// SAID_WORDS, in order; Parse works out the rest.
+enum {
+	SAID_CQ       = 1 << 0,    // CQ, or QRZ between QSOs
+	SAID_QRZ      = 1 << 1,
+	SAID_SPECIAL  = 1 << 2,    // a CQ for POTA, SOTA, WWFF, a contest...
+	SAID_FD       = 1 << 3,    // ...or field day
+	SAID_QTH      = 1 << 4,    // you sent QTH
+	SAID_QRS      = 1 << 5,    // slower
+	SAID_QRQ      = 1 << 6,    // faster
+	SAID_CHAT     = 1 << 7,    // RIG, ANT, WX or PWR: you're ragchewing
+	SAID_DE       = 1 << 8,
+	SAID_NAME     = 1 << 9,
+	SAID_NAME_RUN = 1 << 10,   // NAME, perhaps run on to yours
+	SAID_IS       = 1 << 11,
+	SAID_GREET    = 1 << 12,
+	SAID_ASK      = 1 << 13,   // a request to repeat: ?, AGN or PSE RPT
+	SAID_RPT      = 1 << 14,
+	SAID_PLEASE   = 1 << 15,
+	SAID_HW       = 1 << 16,
+	SAID_73       = 1 << 17,
+	SAID_SIGN     = 1 << 18,   // 73 or SK
+	SAID_OF_NAME  = 1 << 19,   // what a ? asks about
+	SAID_OF_RST   = 1 << 20,
+
+	SAID_ASK_NAME = 1 << 21,
+	SAID_ASK_QTH  = 1 << 22,
+	SAID_ASK_RST  = 1 << 23,
+	SAID_RST      = 1 << 24,   // you sent a report
+	SAID_RST_599  = 1 << 25,   // ...a contest one, 599 or 5NN
+	SAID_CUT      = 1 << 26,   // ...in cut numbers
+	SAID_DITDIT   = 1 << 27,   // it ends in EE or E E
+};
+
+// Each list behind the way OneOf matches it
+static const char SAID_WORDS[] =
+	"\2CQ\0" "\1QRZ\0" "\3POTA|SOTA|WWFF|TEST\0" "\1FD\0" "\2QTH\0" "\2QRS\0" "\2QRQ\0"
+	"\1RIG|ANT|WX|PWR\0" "\2DE\0" "\1NAME|OP|NM\0" "\2NAME\0" "\1IS|HR\0" "\1GM|GA|GE|GD\0"
+	"\2AGN\0" "\1RPT\0" "\1PSE|PLS\0" "\2HW\0" "\00373\0" "\1SK\0" "\2NAME|OP\0" "\2RST\0";
+
+static uint32_t Words(const char *t)
 {
-	uint8_t n = 1;
-	for (; *list; list++) {
-		n += (*list == sep);
+	uint32_t said = 0, bit = 1;
+
+	for (const char *w = SAID_WORDS; *w; w += strlen(w) + 1, bit <<= 1) {
+		if (OneOf(t, w + 1, *w)) {
+			said |= bit;
+		}
 	}
-	return n;
+	return said;
 }
 
-// Item n of a list split by sep, into out
-static void PickItem(const char *list, char sep, uint8_t n, char *out, uint8_t size)
+// One item of a list, at random, into out
+static void PickFrom(unsigned list, char *out, unsigned size)
 {
-	uint8_t i = 0;
+	char text[LIST_SIZE];
+	const char *item = text;
+	unsigned count = 1, i = 0;
 
-	while (n--) {
-		list = strchr(list, sep) + 1;
+	FW_ASSETS_STRCPY(text, LISTS, list);
+	for (const char *c = text; *c; c++) {
+		count += (*c == '|');
 	}
-	while (list[i] && list[i] != sep && i + 1 < size) {
-		out[i] = list[i];
+	for (count = Rnd(count); count; count--) {
+		item = strchr(item, '|') + 1;
+	}
+	while (item[i] && item[i] != '|' && i + 1 < size) {
+		out[i] = item[i];
 		i++;
 	}
 	out[i] = '\0';
 }
 
-static void PickRandom(const char *list, char sep, char *out, uint8_t size)
-{
-	PickItem(list, sep, Rnd(CountItems(list, sep)), out, size);
-}
-
 static void Notice(CPO_QsoNotice_t notice)
 {
-	s_notice = notice;
-	s_notice_10ms = NOTICE_10MS;
+	s.notice = notice;
+	s.notice_10ms = NOTICE_10MS;
 	gUpdateDisplay = true;
 }
 
@@ -318,22 +437,22 @@ static void Notice(CPO_QsoNotice_t notice)
 
 static void SayStart(void)
 {
-	s_say_len = 0;
-	s_say[0] = '\0';
+	s.say_len = 0;
+	s.say[0] = '\0';
 }
 
 static void Say(const char *words)
 {
 	const uint8_t n = strlen(words);
 
-	if (n == 0 || s_say_len + n + 2 > SAY_SIZE) {
+	if (n == 0 || s.say_len + n + 2 > SAY_SIZE) {
 		return;
 	}
-	if (s_say_len) {
-		s_say[s_say_len++] = ' ';
+	if (s.say_len) {
+		s.say[s.say_len++] = ' ';
 	}
-	memcpy(s_say + s_say_len, words, n + 1);
-	s_say_len += n;
+	memcpy(s.say + s.say_len, words, n + 1);
+	s.say_len += n;
 }
 
 static void SayTwice(const char *words)
@@ -342,20 +461,29 @@ static void SayTwice(const char *words)
 	Say(words);
 }
 
-// One of a list split by |; an empty item says nothing
-static void SayOneOf(const char *list)
+static void SayOneOf(CPO_QsoList_t list)
 {
 	char words[20];
-	PickRandom(list, '|', words, sizeof(words));
+	PickFrom(list, words, sizeof(words));
 	Say(words);
+}
+
+// Words, or if there are none, one of a list
+static void SayOr(const char *words, CPO_QsoList_t list)
+{
+	if (words[0]) {
+		Say(words);
+	} else {
+		SayOneOf(list);
+	}
 }
 
 static void SayRst(void)
 {
 	char rst[4];
 
-	strcpy(rst, s_rst);
-	if (s_cut) {
+	strcpy(rst, s.rst);
+	if (s.cut) {
 		// cut numbers: 9 as N
 		for (char *c = rst; *c; c++) {
 			if (*c == '9') {
@@ -363,8 +491,8 @@ static void SayRst(void)
 			}
 		}
 	}
-	if (!s_brief) {
-		SayOneOf("UR RST|UR|RST");
+	if (!s.brief) {
+		SayOneOf(LIST_UR_RST);
 	}
 	SayTwice(rst);
 }
@@ -372,7 +500,7 @@ static void SayRst(void)
 // The two-letter state or province ending its QTH, if it has one
 static bool State(char out[3])
 {
-	const char *gap = strrchr(s_qth, ' ');
+	const char *gap = strrchr(s.qth, ' ');
 
 	if (!gap || strlen(gap + 1) != 2) {
 		return false;
@@ -389,16 +517,16 @@ static void SayEnd(const char *end)
 
 static void SayName(void)
 {
-	SayOneOf("NAME|OP|NAME HR");
-	SayTwice(s_name);
+	SayOneOf(LIST_NAME);
+	SayTwice(s.name);
 }
 
 static void SayQth(bool twice)
 {
-	Say("QTH");
-	Say(s_qth);
+	SayOneOf(LIST_QTH);
+	Say(s.qth);
 	if (twice) {
-		Say(s_qth);
+		Say(s.qth);
 	}
 }
 
@@ -406,12 +534,9 @@ static void SayChat(void)
 {
 	char temp[5];
 
-	Say("= RIG");
-	SayOneOf(RIGS);
-	Say("ES ANT");
-	SayOneOf(ANTS);
-	Say("= WX");
-	SayOneOf(WX);
+	for (unsigned list = LIST_CHAT; list <= LIST_WX; list++) {
+		SayOneOf(list);
+	}
 	sprintf_(temp, "%uF", 20 + (unsigned)Rnd(76));
 	Say(temp);
 }
@@ -419,63 +544,76 @@ static void SayChat(void)
 // Your call DE its call
 static void SayCalls(void)
 {
-	Say(s_my);
+	Say(s.my);
 	Say("DE");
-	Say(s_st->call);
+	Say(s.st->call);
 }
 
 static void SayOver(void)
 {
 	SayCalls();
-	if (s_end[0]) {
-		SayEnd(s_end);
+	if (s.end[0]) {
+		SayEnd(s.end);
 	} else {
-		SayOneOf("(|(|K|\x02");
+		SayOneOf(LIST_OVER);
 	}
 }
 
-// A station's reaction time: quicker on a POTA, SOTA or contest frequency
-static uint8_t Reaction(void)
+// A wait from min to min + span, half that on a POTA, SOTA or contest frequency
+static uint32_t Pause(uint32_t min, uint32_t span)
 {
-	return s_quick ? REPLY_MIN_10MS / 2 + Rnd(REPLY_SPAN_10MS / 2) : REPLY_MIN_10MS + Rnd(REPLY_SPAN_10MS);
+	const uint32_t wait = min + Rnd(span);
+	return s.quick ? wait / 2 : wait;
+}
+
+// A station's reaction time
+static uint32_t Reaction(void)
+{
+	return Pause(REPLY_MIN_10MS, REPLY_SPAN_10MS);
 }
 
 static void Reply(CPO_QsoState_t after)
 {
-	s_after = after;
-	s_reply_due = true;
-	s_reply_10ms = Reaction();
+	s.after = after;
+	s.reply_due = true;
+	s.reply_10ms = Reaction();
 }
 
 // ---- your over ----
 
 static void ClearOver(void)
 {
-	s_over_len = 0;
-	s_over[0] = '\0';
-	s_over_heard = false;
-	s_word_done = false;
-	s_missed = 0;
+	s.over_len = 0;
+	s.over[0] = '\0';
+	s.over_heard = false;
+	s.word_done = false;
+	s.missed = 0;
 }
 
 static void AddToOver(char ch)
 {
-	if (s_over_len + 2 > OVER_SIZE) {
+	if (s.over_len + 2 > OVER_SIZE) {
 		// full: drop the first word
-		char *gap = strchr(s_over, ' ');
-		const uint8_t drop = gap ? (uint8_t)(gap - s_over + 1) : s_over_len;
-		memmove(s_over, s_over + drop, s_over_len - drop + 1);
-		s_over_len -= drop;
+		char *gap = strchr(s.over, ' ');
+		const uint8_t drop = gap ? (uint8_t)(gap - s.over + 1) : s.over_len;
+		memmove(s.over, s.over + drop, s.over_len - drop + 1);
+		s.over_len -= drop;
 	}
-	s_over[s_over_len++] = ch;
-	s_over[s_over_len] = '\0';
+	s.over[s.over_len++] = ch;
+	s.over[s.over_len] = '\0';
 }
 
 static bool IsRst(const char *t)
 {
-	return strlen(t) == 3 && t[0] >= '1' && t[0] <= '5'
-		&& ((t[1] >= '1' && t[1] <= '9') || t[1] == 'N')
-		&& ((t[2] >= '1' && t[2] <= '9') || t[2] == 'N');
+	if (strlen(t) != 3 || t[0] < '1' || t[0] > '5') {
+		return false;
+	}
+	while (*++t) {
+		if ((*t < '1' || *t > '9') && *t != 'N') {
+			return false;
+		}
+	}
+	return true;
 }
 
 // A callsign: letters and digits, its longest part between any /s ending in a letter
@@ -557,16 +695,16 @@ static const char *Join(uint8_t i, uint8_t count, char out[CALL_SIZE])
 {
 	size_t len = 0;
 
-	if (i + count > s_tok_count) {
+	if (i + count > s.tok_count) {
 		return NULL;
 	}
 	while (count--) {
-		const size_t n = strlen(s_tok[i]);
-		if (len + n >= CALL_SIZE) {
-			return NULL;
+		for (const char *c = s.tok[i++]; *c; c++) {
+			if (len >= CALL_SIZE - 1) {
+				return NULL;
+			}
+			out[len++] = *c;
 		}
-		memcpy(out + len, s_tok[i++], n);
-		len += n;
 	}
 	out[len] = '\0';
 	return (len >= 4 && IsCall(out)) ? out : NULL;
@@ -576,7 +714,7 @@ static bool IsName(const char *t)
 {
 	const size_t n = strlen(t);
 
-	if (n < 2 || n >= NAME_SIZE || OneOf(t, "IS|HR", WORD)) {
+	if (n < 2 || n >= NAME_SIZE || (Words(t) & SAID_IS)) {
 		return false;
 	}
 	for (; *t; t++) {
@@ -615,19 +753,14 @@ static uint8_t Distance(const char *a, const char *b)
 	return row[nb];
 }
 
-static bool StartsWith(const char *t, const char *word)
-{
-	return strncmp(t, word, strlen(word)) == 0;
-}
-
 // Splits the over in place; Unsplit puts its spaces back, so more keying can add to it
 static void Split(void)
 {
-	char *p = s_over;
+	char *p = s.over;
 
-	s_tok_count = 0;
-	while (*p && s_tok_count < TOKENS_MAX) {
-		s_tok[s_tok_count++] = p;
+	s.tok_count = 0;
+	while (*p && s.tok_count < TOKENS_MAX) {
+		s.tok[s.tok_count++] = p;
 		p = strchr(p, ' ');
 		if (!p) {
 			break;
@@ -638,8 +771,8 @@ static void Split(void)
 
 static void Unsplit(void)
 {
-	for (uint8_t i = 1; i < s_tok_count; i++) {
-		((char *)s_tok[i])[-1] = ' ';
+	for (uint8_t i = 1; i < s.tok_count; i++) {
+		((char *)s.tok[i])[-1] = ' ';
 	}
 }
 
@@ -650,55 +783,56 @@ static void Parse(CPO_QsoOver_t *o)
 	memset(o, 0, sizeof(*o));
 	memset(o->best, 0xFF, sizeof(o->best));
 
-	for (uint8_t i = 0; i < s_tok_count; i++) {
-		const char *t = s_tok[i];
-		const char *prev = i ? s_tok[i - 1] : "";
-		const char *next = (i + 1 < s_tok_count) ? s_tok[i + 1] : "";
+	for (uint8_t i = 0; i < s.tok_count; i++) {
+		const char *t = s.tok[i];
+		const char *prev = i ? s.tok[i - 1] : "";
+		const char *next = (i + 1 < s.tok_count) ? s.tok[i + 1] : "";
 		const size_t n = strlen(t);
 		const bool call = IsCall(t);
 		const bool rst = HasRst(t);
-
 		// Words also count run on to others without a word gap: CQCQ, DEW1ABC,
 		// NAMEDREW, QTHBOSTON, UR599, 73EE
-		if (StartsWith(t, "CQ") || (Is(t, "QRZ") && (s_state == QSO_IDLE || s_state == QSO_DONE))) {
-			o->cq = true;
+		uint32_t said = Words(t);
+
+		if (said & SAID_QRZ) {
+			if (s.state == QSO_IDLE || s.state == QSO_DONE) {
+				said |= SAID_CQ;
+			} else if (s.state == QSO_ANSWER) {
+				said |= SAID_ASK;
+			}
 		}
-		if (OneOf(t, "POTA|SOTA|WWFF|TEST", WITHIN) || Is(t, "FD")) {
-			o->special = true;
-		}
-		if (StartsWith(t, "QTH") && t[n - 1] != '?') {
-			o->qth = true;
-		}
-		if (StartsWith(t, "QRS")) {
-			o->qrs = true;
-		} else if (StartsWith(t, "QRQ")) {
-			o->qrq = true;
-		}
-		if (OneOf(t, "RIG|ANT|WX|PWR", WORD)) {
-			o->chat = true;
-		}
-		if (Is(t, "DE")) {
-			if (IsCall(next)) {
+		if (said & SAID_DE) {
+			if (n > 2) {
+				if (IsCall(t + 2)) {
+					o->de = t + 2;
+				}
+			} else if (IsCall(next)) {
 				o->de = next;
 			} else if (Join(i + 1, 2, de_call)) {
 				o->de = de_call;
 			}
-		} else if (StartsWith(t, "DE") && IsCall(t + 2)) {
-			o->de = t + 2;
 		}
 		if (rst) {
-			o->rst = true;
-			o->rst_599 |= EndsWith(t, "599") || EndsWith(t, "5NN");
-			o->cut |= strchr(t, 'N') != NULL;
-		} else if (call && !Is(t, s_my) && !o->other) {
-			o->other = t;
+			said |= SAID_RST;
+			if (EndsWith(t, "599") || EndsWith(t, "5NN")) {
+				said |= SAID_RST_599;
+			}
+			if (strchr(t, 'N')) {
+				said |= SAID_CUT;
+			}
+		} else if (call) {
+			if (!Is(t, s.my) && !o->other) {
+				o->other = t;
+			}
+		} else if (said & SAID_73) {
+			said |= SAID_SIGN;   // also run on to another word
 		}
 		// a caller's call, as keyed or with a gap or two in it...
 		for (uint8_t words = 1; words <= 3; words++) {
 			char joined[CALL_SIZE];
 			const char *c = (words == 1) ? (call && !rst ? t : NULL) : Join(i, words, joined);
 			for (uint8_t k = 0; c && k < PILE_MAX; k++) {
-				const uint8_t d = (s_pile[k].on && !Is(c, s_my)) ? Distance(c, s_pile[k].call) : 0xFF;
+				const uint8_t d = (s.pile[k].on && !Is(c, s.my)) ? Distance(c, s.pile[k].call) : 0xFF;
 				if (d < o->best[k]) {
 					o->best[k] = d;
 				}
@@ -711,54 +845,55 @@ static void Parse(CPO_QsoOver_t *o)
 			memcpy(part, t, part_len);
 			part[part_len] = '\0';
 			for (uint8_t k = 0; k < PILE_MAX; k++) {
-				if (s_pile[k].on && strstr(s_pile[k].call, part) && !Is(s_pile[k].call, part)) {
+				if (s.pile[k].on && strstr(s.pile[k].call, part) && !Is(s.pile[k].call, part)) {
 					o->partial |= 1u << k;
 				}
 			}
 		}
-		if (OneOf(t, "NAME|OP|NM", WORD)) {
-			if (OneOf(next, "IS|HR", WORD)) {
-				next = (i + 2 < s_tok_count) ? s_tok[i + 2] : "";
+		if (said & SAID_NAME) {
+			if (Words(next) & SAID_IS) {
+				next = (i + 2 < s.tok_count) ? s.tok[i + 2] : "";
 			}
 			if (IsName(next)) {
 				o->op = next;
 			}
-		} else if (StartsWith(t, "NAME") && IsName(t + 4)) {
+		} else if ((said & SAID_NAME_RUN) && IsName(t + 4)) {
 			o->op = t + 4;
 		}
-		if (OneOf(t, "GM|GA|GE|GD", WORD)) {
+		if (said & SAID_GREET) {
 			o->greet = t;
 		}
-		if (StartsWith(t, "AGN") || (Is(t, "RPT") && OneOf(prev, "PSE|PLS", WORD))
-			|| (Is(t, "QRZ") && s_state == QSO_ANSWER)) {
+		if ((said & SAID_RPT) && (Words(prev) & SAID_PLEASE)) {
 			// RPT on its own is a report, as in TNX FER RPT
-			o->ask = true;
+			said |= SAID_ASK;
 		}
 
-		if (t[n - 1] == '?' && !StartsWith(t, "HW")) {
-			// a bare ? asks about the word before it
-			const char *what = (n == 1) ? prev : t;
-			o->ask = true;
-			if (OneOf(what, "NAME|OP", PREFIX)) {
-				o->ask_name = true;
-			} else if (StartsWith(what, "QTH")) {
-				o->ask_qth = true;
-			} else if (StartsWith(what, "RST")) {
-				o->ask_rst = true;
+		if (t[n - 1] == '?') {
+			if (!(said & SAID_HW)) {
+				// a bare ? asks about the word before it
+				const uint32_t what = (n == 1) ? Words(prev) : said;
+				said |= SAID_ASK;
+				if (what & SAID_OF_NAME) {
+					said |= SAID_ASK_NAME;
+				} else if (what & SAID_QTH) {
+					said |= SAID_ASK_QTH;
+				} else if (what & SAID_OF_RST) {
+					said |= SAID_ASK_RST;
+				}
 			}
+			said &= ~SAID_QTH;   // asking for its, not sending yours
 		}
-		// 73, also run on to another word, and SK
-		if ((strstr(t, "73") && !rst && !call) || Is(t, "SK")) {
-			o->sign = true;
-		}
+		o->said |= said;
 	}
 
-	if (s_tok_count) {
+	if (s.tok_count) {
 		// how it ends: K, KN or BK, alone or run on (BOSTONKN); dit dit, as EE, E E or 73EE
-		const char *last = s_tok[s_tok_count - 1];
+		const char *last = s.tok[s.tok_count - 1];
 		o->end = EndMark(last);
-		o->ditdit = (EndsWith(last, "EE") && !IsCall(last))
-			|| (Is(last, "E") && s_tok_count > 1 && EndsWith(s_tok[s_tok_count - 2], "E"));
+		if ((EndsWith(last, "EE") && !IsCall(last))
+			|| (Is(last, "E") && s.tok_count > 1 && EndsWith(s.tok[s.tok_count - 2], "E"))) {
+			o->said |= SAID_DITDIT;
+		}
 	}
 }
 
@@ -766,27 +901,19 @@ static void Parse(CPO_QsoOver_t *o)
 
 static const CPO_QsoDifficulty_t *Difficulty(void)
 {
-	return &DIFFICULTY[gEeprom.CW_QSO_DIFFICULTY % CW_QSO_DIFFICULTIES];
-}
-
-static void Tally(uint16_t *count)
-{
-	if (*count < 999) {
-		(*count)++;
-	}
-	gUpdateDisplay = true;
+	return &DIFFICULTY[gEeprom.CW_QSO_DIFFICULTY];
 }
 
 static void Busier(uint8_t points)
 {
-	s_activity = (s_activity + points < 100) ? s_activity + points : 100;
+	s.activity = (s.activity + points < 100) ? s.activity + points : 100;
 }
 
-static uint8_t PileCount(void)
+static unsigned PileCount(void)
 {
-	uint8_t n = 0;
-	for (uint8_t i = 0; i < PILE_MAX; i++) {
-		n += s_pile[i].on;
+	unsigned n = 0;
+	for (const CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
+		n += st->on;
 	}
 	return n;
 }
@@ -811,10 +938,10 @@ static bool Wait(CPO_QsoStation_t *st)
 
 static bool CallTaken(const CPO_QsoStation_t *st)
 {
-	if (Is(st->call, s_my)) {
+	if (Is(st->call, s.my)) {
 		return true;
 	}
-	for (const CPO_QsoStation_t *o = s_pile; o < s_pile + PILE_MAX; o++) {
+	for (const CPO_QsoStation_t *o = s.pile; o < s.pile + PILE_MAX; o++) {
 		if (o != st && o->on && Is(o->call, st->call)) {
 			return true;
 		}
@@ -823,11 +950,11 @@ static bool CallTaken(const CPO_QsoStation_t *st)
 }
 
 // How far a pitch is from the nearest other station on frequency
-static int16_t Gap(const CPO_QsoStation_t *st, int16_t pitch)
+static int Gap(const CPO_QsoStation_t *st, int pitch)
 {
-	int16_t gap = 0x7FFF;
-	for (const CPO_QsoStation_t *o = s_pile; o < s_pile + PILE_MAX; o++) {
-		const int16_t d = (o->pitch > pitch) ? o->pitch - pitch : pitch - o->pitch;
+	int gap = 0x7FFF;
+	for (const CPO_QsoStation_t *o = s.pile; o < s.pile + PILE_MAX; o++) {
+		const int d = (o->pitch > pitch) ? o->pitch - pitch : pitch - o->pitch;
 		if (o != st && o->on && d < gap) {
 			gap = d;
 		}
@@ -835,11 +962,16 @@ static int16_t Gap(const CPO_QsoStation_t *st, int16_t pitch)
 	return gap;
 }
 
+static uint8_t ClampWpm(int wpm)
+{
+	return (wpm < CW_KEY_WPM_MIN) ? CW_KEY_WPM_MIN : (wpm > CW_KEY_WPM_MAX) ? CW_KEY_WPM_MAX : wpm;
+}
+
 // Wider spaces between its characters: a few WPM under its speed, or under what it
 // spaced them for already
 static void Spaced(CPO_QsoStation_t *st)
 {
-	const int16_t eff = (st->eff ? st->eff : st->wpm) - 3 - (int16_t)Rnd(3);
+	const int eff = (st->eff ? st->eff : st->wpm) - 3 - (int)Rnd(3);
 	st->eff = (eff > 5) ? eff : 5;
 }
 
@@ -848,12 +980,9 @@ static void Spaced(CPO_QsoStation_t *st)
 static void Arrive(void)
 {
 	const CPO_QsoDifficulty_t *d = Difficulty();
-	CPO_QsoStation_t *st = s_pile;
-	uint8_t tries = 4;
+	CPO_QsoStation_t *st = s.pile;
+	unsigned tries = 4;
 
-	if (PileCount() >= gEeprom.CW_QSO_PILE) {
-		return;
-	}
 	while (st->on) {
 		st++;
 	}
@@ -861,8 +990,7 @@ static void Arrive(void)
 		st->dx = CPO_Call_Generate(st->call);
 	} while (CallTaken(st) && --tries);
 
-	int16_t wpm = gEeprom.CW_KEY_WPM + (int16_t)Rnd(d->wpm_down + d->wpm_up + 1u) - d->wpm_down;
-	st->wpm = (wpm < CW_KEY_WPM_MIN) ? CW_KEY_WPM_MIN : (wpm > CW_KEY_WPM_MAX) ? CW_KEY_WPM_MAX : (uint8_t)wpm;
+	st->wpm = ClampWpm(gEeprom.CW_KEY_WPM + (int)Rnd(d->wpm_down + d->wpm_up + 1u) - d->wpm_down);
 	st->eff = 0;
 	if (Chance(d->spacing_pct)) {
 		Spaced(st);
@@ -870,14 +998,15 @@ static void Arrive(void)
 	// Off zero beat, and in a pile far enough from the others to pick out, unless the
 	// difficulty brings zero-beaters: the first pitch clear enough from a random
 	// start across the spread, else the clearest
-	int16_t pitch = ((int16_t)Rnd(2u * d->pitch_spread + 1u) - d->pitch_spread) * 10;
-	int16_t gap = Gap(st, pitch);
-	const uint8_t from = Rnd(2u * SPREAD_10HZ + 1u);
-	for (uint8_t i = 0; i <= 2 * SPREAD_10HZ && gap < d->sep_10hz * 10; i++) {
-		const int16_t other = ((int16_t)((from + i) % (2 * SPREAD_10HZ + 1)) - SPREAD_10HZ) * 10;
-		if (Gap(st, other) > gap) {
+	int pitch = ((int)Rnd(2u * d->pitch_spread + 1u) - d->pitch_spread) * 10;
+	int gap = Gap(st, pitch);
+	const unsigned from = Rnd(2u * SPREAD_10HZ + 1u);
+	for (unsigned i = 0; i <= 2 * SPREAD_10HZ && gap < d->sep_10hz * 10; i++) {
+		const int other = ((int)((from + i) % (2 * SPREAD_10HZ + 1)) - SPREAD_10HZ) * 10;
+		const int clear = Gap(st, other);
+		if (clear > gap) {
 			pitch = other;
-			gap = Gap(st, other);
+			gap = clear;
 		}
 	}
 	st->pitch = pitch;
@@ -903,7 +1032,7 @@ static void Arrive(void)
 // from a standing start, up to the pile-up size as you work them quickly
 static void Fill(void)
 {
-	uint8_t want = 1 + s_rate / RATE_QSO + Chance(BONUS_PCT);
+	unsigned want = 1 + s.rate / RATE_QSO + Chance(BONUS_PCT);
 
 	if (want > gEeprom.CW_QSO_PILE) {
 		want = gEeprom.CW_QSO_PILE;
@@ -921,7 +1050,7 @@ static void Call(CPO_QsoStation_t *st, uint8_t times, uint16_t at_10ms)
 		return;
 	}
 	st->calling[0] = '\0';
-	if (!s_quick && Rnd(3) == 0) {
+	if (!s.quick && Rnd(3) == 0) {
 		strcpy(st->calling, "DE ");
 	}
 	if (!times) {
@@ -937,10 +1066,9 @@ static void Call(CPO_QsoStation_t *st, uint8_t times, uint16_t at_10ms)
 }
 
 // How long after one caller the next comes in
-static uint16_t Stagger(void)
+static uint32_t Stagger(void)
 {
-	const uint16_t gap = STAGGER_MIN_10MS + Rnd(STAGGER_SPAN_10MS);
-	return s_quick ? gap / 2 : gap;
+	return Pause(STAGGER_MIN_10MS, STAGGER_SPAN_10MS);
 }
 
 // The callers in mask call, and the lids whoever you came back to; the rest stand by.
@@ -952,16 +1080,16 @@ static uint16_t Stagger(void)
 // or its characters spaced wider.
 static void Round(uint8_t mask, uint8_t times, bool careful)
 {
-	const uint8_t from = Rnd(PILE_MAX);
-	uint16_t at = Reaction();
-	uint8_t late = 0;
+	const unsigned from = Rnd(PILE_MAX);
+	unsigned at = Reaction();
+	unsigned late = 0;
 	bool first = true;
 	CPO_QsoStation_t *st;
 
-	for (uint8_t i = 0; i < PILE_MAX; i++) {
-		st = &s_pile[(from + i) % PILE_MAX];
+	for (unsigned i = 0; i < PILE_MAX; i++) {
+		st = &s.pile[(from + i) % PILE_MAX];
 		const bool asked = careful && (mask & BIT(st));
-		if (st->on && st != s_st && ((mask & BIT(st)) || st->lid) && (asked || Wait(st))) {
+		if (st->on && st != s.st && ((mask & BIT(st)) || st->lid) && (asked || Wait(st))) {
 			if (asked && Chance(CAREFUL_PCT)) {
 				if (Rnd(2)) {
 					st->wpm = (st->wpm > CW_KEY_WPM_MIN + 2) ? st->wpm - 2 - Rnd(2) : CW_KEY_WPM_MIN;
@@ -979,7 +1107,7 @@ static void Round(uint8_t mask, uint8_t times, bool careful)
 		}
 	}
 	at += LATE_MIN_10MS + Rnd(LATE_SPAN_10MS);
-	for (st = s_pile; st < s_pile + PILE_MAX; st++) {
+	for (st = s.pile; st < s.pile + PILE_MAX; st++) {
 		if (late & BIT(st)) {
 			Call(st, times, at);
 			at += Stagger();
@@ -994,33 +1122,35 @@ static void Round(uint8_t mask, uint8_t times, bool careful)
 // often (and sooner) on a POTA or contest frequency and the higher your rate.
 static void Done(bool logged, CPO_QsoNotice_t notice)
 {
-	s_speaking = false;
-	s_reply_due = false;
-	s_state = QSO_DONE;
-	Tally(logged ? &gCW_CpoQsoLogged : &gCW_CpoQsoFailed);
-	strcpy(s_logged, s_st->call);
-	Leave(s_st);
-	s_st = NULL;
+	s.speaking = false;
+	s.reply_due = false;
+	s.state = QSO_DONE;
+	uint16_t *const count = logged ? &gCW_CpoQsoLogged : &gCW_CpoQsoFailed;
+	if (*count < 999) {
+		(*count)++;
+	}
+	strcpy(s.logged, s.st->call);
+	Leave(s.st);
+	s.st = NULL;
 	Notice(notice);
 
 	if (logged) {
 		Busier(ACTIVITY_QSO);
-		s_rate = (s_rate + RATE_QSO < RATE_MAX) ? s_rate + RATE_QSO : RATE_MAX;
-		if (PileCount() || Chance(Difficulty()->tail_pct * (s_quick ? 2u : 1u) + s_rate / 4u)) {
+		s.rate = (s.rate + RATE_QSO < RATE_MAX) ? s.rate + RATE_QSO : RATE_MAX;
+		if (PileCount() || Chance(Difficulty()->tail_pct * (s.quick ? 2u : 1u) + s.rate / 4u)) {
 			Fill();
 		}
 	} else {
-		s_rate -= (s_rate < RATE_QSO / 2) ? s_rate : RATE_QSO / 2;
+		s.rate -= (s.rate < RATE_QSO / 2) ? s.rate : RATE_QSO / 2;
 	}
-	s_tail_10ms = s_quick ? TAIL_MIN_10MS / 2 + Rnd(TAIL_SPAN_10MS / 2)
-		: TAIL_MIN_10MS + Rnd(TAIL_SPAN_10MS);
-	s_wait_10ms = 0;
+	s.tail_10ms = Pause(TAIL_MIN_10MS, TAIL_SPAN_10MS);
+	s.wait_10ms = 0;
 }
 
 // You came back to a caller with its call: the QSO is with it now
 static void Pick(CPO_QsoStation_t *st)
 {
-	s_st = st;
+	s.st = st;
 	st->call_10ms = 0;
 	if (st->dx < 0) {
 		// Its call area: the last digit, which a portable call's / puts after its home one
@@ -1030,16 +1160,16 @@ static void Pick(CPO_QsoStation_t *st)
 				area = *c;
 			}
 		}
-		PickRandom(US_QTH[area - '0'], '|', s_qth, sizeof(s_qth));
+		PickFrom(LIST_US_QTH + (area - '0'), s.qth, sizeof(s.qth));
 	} else {
-		PickItem(DX_QTH, '|', st->dx, s_qth, sizeof(s_qth));
+		FW_ASSETS_STRCPY(s.qth, DX_QTH, st->dx);
 	}
-	PickRandom(NAMES, ' ', s_name, sizeof(s_name));
-	PickRandom(RSTS, ' ', s_rst, sizeof(s_rst));
-	s_op[0] = '\0';
-	s_greet[0] = '\0';
-	s_prompted = false;
-	s_drain_10ms = 0;
+	FW_ASSETS_STRCPY(s.name, NAMES, Rnd(ARRAY_SIZE(NAMES)));
+	PickFrom(LIST_RST, s.rst, sizeof(s.rst));
+	s.op[0] = '\0';
+	s.greet[0] = '\0';
+	s.prompted = false;
+	s.drain_10ms = 0;
 }
 
 // A station's pitch and level, every tick: off zero beat, down from top by its
@@ -1065,8 +1195,8 @@ static void UpdateVoice(CPO_QsoStation_t *st, uint32_t top)
 // Ends a QSO under way: logged if the station had signed, else failed
 static void Abandon(void)
 {
-	if (s_st) {
-		const bool signed_off = s_state == QSO_DITDIT;
+	if (s.st) {
+		const bool signed_off = s.state == QSO_DITDIT;
 		Done(signed_off, signed_off ? NOTICE_LOGGED : NOTICE_NOT_LOGGED);
 	}
 }
@@ -1078,25 +1208,25 @@ static void HearCq(const CPO_QsoOver_t *o)
 	const char *mine = o->de ? o->de : o->other;
 
 	Abandon();
-	if (mine && !Is(mine, s_my)) {
-		strcpy(s_my, mine);
+	if (mine && !Is(mine, s.my)) {
+		strcpy(s.my, mine);
 		Notice(NOTICE_OP);
 	}
-	if (!s_my[0]) {
+	if (!s.my[0]) {
 		Notice(NOTICE_NO_CALL);
-		s_state = QSO_IDLE;
+		s.state = QSO_IDLE;
 		return;
 	}
 
 	// Someone comes to an empty frequency as the band's activity allows (30% even when
 	// it's dead); how many is down to your rate
-	s_quick = o->special;
+	s.quick = (o->said & (SAID_SPECIAL | SAID_FD)) != 0;
 	Busier(ACTIVITY_CQ);
-	if (PileCount() || Chance(30u + s_activity * 7u / 10u)) {
+	if (PileCount() || Chance(30u + s.activity * 7u / 10u)) {
 		Fill();
 	}
-	Round(PILE_ALL, s_quick ? 1 : 0, false);
-	s_state = PileCount() ? QSO_ANSWER : QSO_IDLE;
+	Round(PILE_ALL, s.quick ? 1 : 0, false);
+	s.state = PileCount() ? QSO_ANSWER : QSO_IDLE;
 }
 
 // You came back to the station with its call: its report
@@ -1105,54 +1235,46 @@ static void HearAnswer(const CPO_QsoOver_t *o)
 	SayStart();
 	// you have its call right: its report
 	if (o->op) {
-		strcpy(s_op, o->op);
+		strcpy(s.op, o->op);
 	}
 	if (o->greet) {
-		strcpy(s_greet, o->greet);
+		strcpy(s.greet, o->greet);
 	}
-	strcpy(s_end, o->end ? o->end : "");
+	strcpy(s.end, o->end ? o->end : "");
 	// Without your name or QTH it keeps to the exchange, contest and POTA style:
 	// a contest report for a contest report, and its cut numbers if you used them
-	s_brief = !o->op && !o->qth;
-	s_cut = o->cut || (!s_brief && Rnd(3) == 0);
-	if (s_brief && o->rst_599) {
-		strcpy(s_rst, "599");
+	s.brief = !o->op && !(o->said & SAID_QTH);
+	s.cut = (o->said & SAID_CUT) || (!s.brief && Rnd(3) == 0);
+	if (s.brief && (o->said & SAID_RST_599)) {
+		strcpy(s.rst, "599");
 	}
-	if (s_brief) {
+	if (s.brief) {
 		// e.g. BK R R TU 5NN 5NN ID ID BK, its state twice for bad conditions
 		char state[3];
-		if (Is(s_end, "BK")) {
-			SayEnd(s_end);
+		if (Is(s.end, "BK")) {
+			SayEnd(s.end);
 		}
-		if (o->rst) {
-			SayOneOf("R R|R|");
+		if (o->said & SAID_RST) {
+			SayOneOf(LIST_ROGER);
 		}
-		Say(s_greet);
-		Say("TU");
+		Say(s.greet);
+		SayOneOf(LIST_TU);
 		SayRst();
 		if (State(state)) {
 			SayTwice(state);
 		}
-		SayEnd(s_end);
+		SayEnd(s.end);
 		Reply(QSO_CONFIRM);
 		return;
 	}
 	SayCalls();
-	if (o->rst) {
+	if (o->said & SAID_RST) {
 		Say("R");
 	}
-	if (s_greet[0]) {
-		Say(s_greet);
-	} else {
-		SayOneOf("GM|GA|GE|");
-	}
-	if (s_op[0]) {
-		Say(s_op);
-	} else {
-		SayOneOf("OM|");
-	}
-	SayOneOf(o->rst ? "TNX FER CALL|TNX FER RPT|TU FER CALL" : "TNX FER CALL|TU FER CALL");
-	SayOneOf("=|");
+	SayOr(s.greet, LIST_GREET);
+	SayOr(s.op, LIST_OM);
+	SayOneOf((o->said & SAID_RST) ? LIST_TNX_RPT : LIST_TNX_CALL);
+	SayOneOf(LIST_BREAK);
 	const bool name_first = Rnd(2);
 	if (name_first) {
 		SayName();
@@ -1162,13 +1284,13 @@ static void HearAnswer(const CPO_QsoOver_t *o)
 	if (!name_first) {
 		SayName();
 	}
-	if (o->chat || s_st->talker) {
+	if ((o->said & SAID_CHAT) || s.st->talker) {
 		SayChat();
 	}
-	if (s_st->wpm + 5 < gEeprom.CW_KEY_WPM) {
-		Say("PSE QRS");   // you're too fast for it
+	if (s.st->wpm + 5 < gEeprom.CW_KEY_WPM) {
+		SayOneOf(LIST_PSE_QRS);   // you're too fast for it
 	}
-	SayOneOf("HW?|HW CPY?|=");
+	SayOneOf(LIST_HW);
 	SayOver();
 	Reply(QSO_CONFIRM);
 }
@@ -1180,18 +1302,18 @@ static void HearAnswer(const CPO_QsoOver_t *o)
 // caller sending over your over didn't hear it.
 static void HearPile(const CPO_QsoOver_t *o)
 {
-	uint8_t heard = 0, near = 0, closest = 0xFF;
+	unsigned heard = 0, near = 0, closest = 0xFF;
 	CPO_QsoStation_t *st;
 
-	for (st = s_pile; st < s_pile + PILE_MAX; st++) {
-		if (st->on && !(s_missed & BIT(st))) {
+	for (st = s.pile; st < s.pile + PILE_MAX; st++) {
+		if (st->on && !(s.missed & BIT(st))) {
 			heard |= BIT(st);
 			if (o->best[st->slot] < closest) {
 				closest = o->best[st->slot];
 			}
 		}
 	}
-	for (st = s_pile; st < s_pile + PILE_MAX; st++) {
+	for (st = s.pile; st < s.pile + PILE_MAX; st++) {
 		if (!(heard & BIT(st))) {
 			continue;
 		}
@@ -1210,10 +1332,10 @@ static void HearPile(const CPO_QsoOver_t *o)
 		Notice(NOTICE_DOUBLED);
 		return;
 	}
-	Round(near ? near : heard, near ? 2 : (o->other && !o->ask) ? 1 : 0, near != 0);
+	Round(near ? near : heard, near ? 2 : (o->other && !(o->said & SAID_ASK)) ? 1 : 0, near != 0);
 	if (!PileCount()) {
 		Notice(NOTICE_LEFT);
-		s_state = QSO_DONE;
+		s.state = QSO_DONE;
 	}
 }
 
@@ -1221,53 +1343,49 @@ static void HearConfirm(const CPO_QsoOver_t *o)
 {
 	SayStart();
 
-	if (o->ask) {
-		const bool all = !(o->ask_name || o->ask_qth || o->ask_rst);
-		if (all || o->ask_rst) {
+	if (o->said & SAID_ASK) {
+		const bool all = !(o->said & (SAID_ASK_NAME | SAID_ASK_QTH | SAID_ASK_RST));
+		if (all || (o->said & SAID_ASK_RST)) {
 			SayRst();
 		}
-		if (all || o->ask_name) {
+		if (all || (o->said & SAID_ASK_NAME)) {
 			SayName();
 		}
-		if (all || o->ask_qth) {
+		if (all || (o->said & SAID_ASK_QTH)) {
 			char state[3];
-			if (s_brief && State(state)) {
+			if (s.brief && State(state)) {
 				SayTwice(state);
 			} else {
 				SayQth(true);
 			}
 		}
-		if (s_brief || s_end[0]) {
-			SayEnd(s_end);
+		if (s.brief || s.end[0]) {
+			SayEnd(s.end);
 		} else {
-			SayOneOf("(|K|\x02");
+			SayOneOf(LIST_TURN);
 		}
 		Reply(QSO_CONFIRM);
 		return;
 	}
 
-	if (s_brief) {
+	if (s.brief) {
 		// A short sign: TU or 73 and dit dit, or just yours back
-		SayOneOf(o->ditdit ? "EE|E E|73 EE|TU EE" : "73 EE|TU 73 EE|TU EE|73 TU EE|E E");
-		Reply(o->ditdit ? QSO_DONE : QSO_DITDIT);
+		SayOneOf((o->said & SAID_DITDIT) ? LIST_DITDIT : LIST_BYE_BRIEF);
+		Reply((o->said & SAID_DITDIT) ? QSO_DONE : QSO_DITDIT);
 		return;
 	}
 
 	// It signs, rogering your 73, and ends with dit dit
-	SayOneOf(o->sign ? "R R|R|R R TU" : "R");
-	SayOneOf("TNX FER QSO|TNX FER FB QSO|TU FER QSO|FB");
-	if (s_op[0]) {
-		Say(s_op);
-	} else {
-		SayOneOf("OM|");
-	}
-	SayOneOf("73 GL|73 ES GL|73 CUL|HPE CUAGN 73|GL 73");
+	SayOneOf((o->said & SAID_SIGN) ? LIST_ROGER_73 : LIST_ROGER_ONLY);
+	SayOneOf(LIST_TNX_QSO);
+	SayOr(s.op, LIST_OM);
+	SayOneOf(LIST_73);
 	if (Rnd(2)) {
 		SayCalls();
 	}
 	Say("\x01");
-	SayOneOf("EE|E E|TU EE|EE");
-	Reply(o->ditdit ? QSO_DONE : QSO_DITDIT);
+	SayOneOf(LIST_SIGN_OFF);
+	Reply((o->said & SAID_DITDIT) ? QSO_DONE : QSO_DITDIT);
 }
 
 static void Hear(void)
@@ -1276,21 +1394,20 @@ static void Hear(void)
 
 	Split();
 	Parse(&o);
-	if (o.qrs || o.qrq) {
+	if (o.said & (SAID_QRS | SAID_QRQ)) {
 		// they change speed and say it again
-		for (CPO_QsoStation_t *st = s_pile; st < s_pile + PILE_MAX; st++) {
-			st->wpm = o.qrs ? ((st->wpm > CW_KEY_WPM_MIN + 5) ? st->wpm - 5 : CW_KEY_WPM_MIN)
-			                : ((st->wpm < CW_KEY_WPM_MAX - 5) ? st->wpm + 5 : CW_KEY_WPM_MAX);
+		for (CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
+			st->wpm = ClampWpm(st->wpm + ((o.said & SAID_QRS) ? -5 : 5));
 		}
-		o.ask = true;
+		o.said |= SAID_ASK;
 	}
-	if (o.cq) {
+	if (o.said & SAID_CQ) {
 		HearCq(&o);
-	} else if (s_state == QSO_ANSWER) {
+	} else if (s.state == QSO_ANSWER) {
 		HearPile(&o);
-	} else if (s_state == QSO_CONFIRM) {
+	} else if (s.state == QSO_CONFIRM) {
 		HearConfirm(&o);
-	} else if (s_state == QSO_DITDIT) {
+	} else if (s.state == QSO_DITDIT) {
 		Done(true, NOTICE_LOGGED);
 	}
 	Unsplit();
@@ -1301,11 +1418,11 @@ static void Hear(void)
 static uint32_t OverGapMs(void)
 {
 	const uint32_t dit_ms = 1200u / gEeprom.CW_KEY_WPM;
-	const char *gap = strrchr(s_over, ' ');
-	const char *last = gap ? gap + 1 : s_over;
+	const char *gap = strrchr(s.over, ' ');
+	const char *last = gap ? gap + 1 : s.over;
 	const size_t n = strlen(last);
 	const bool end = EndMark(last) || OneOf(last, "AR|SK", WORD) || (n && last[n - 1] == '?')
-		|| s_state == QSO_DITDIT;
+		|| s.state == QSO_DITDIT;
 	const uint32_t dits = end ? 4 * dit_ms : 15 * dit_ms;
 	const uint32_t floor = end ? 250 : 1200;
 
@@ -1314,13 +1431,13 @@ static uint32_t OverGapMs(void)
 
 static void Reset(void)
 {
-	for (CPO_QsoStation_t *st = s_pile; st < s_pile + PILE_MAX; st++) {
+	for (CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
 		Leave(st);
 	}
-	s_st = NULL;
-	s_state = QSO_IDLE;
-	s_reply_due = false;
-	s_speaking = false;
+	s.st = NULL;
+	s.state = QSO_IDLE;
+	s.reply_due = false;
+	s.speaking = false;
 	ClearOver();
 	CW_ClearTxDisplay();
 	gUpdateDisplay = true;
@@ -1329,13 +1446,13 @@ static void Reset(void)
 void CPO_Qso_Enter(void)
 {
 	for (uint8_t i = 0; i < PILE_MAX; i++) {
-		s_pile[i].slot = i;
+		s.pile[i].slot = i;
 	}
 	gCW_CpoQsoLogged = 0;
 	gCW_CpoQsoFailed = 0;
-	s_notice_10ms = 0;
-	s_activity = ACTIVITY_START;
-	s_rate = 0;
+	s.notice_10ms = 0;
+	s.activity = ACTIVITY_START;
+	s.rate = 0;
 	Reset();
 }
 
@@ -1352,7 +1469,7 @@ void CPO_Qso_Restart(void)
 
 const char *CPO_Qso_DifficultyName(void)
 {
-	return DIFFICULTY_NAMES[gEeprom.CW_QSO_DIFFICULTY % CW_QSO_DIFFICULTIES];
+	return DIFFICULTY_NAMES[gEeprom.CW_QSO_DIFFICULTY];
 }
 
 // A prosign keyed run together reads as its letters, so BK, KN, UR or SK count the
@@ -1375,27 +1492,27 @@ void CPO_Qso_OnChar(char ch, bool word_gap)
 {
 	// Callers about to call hold off while you send. One calling as you key stops and
 	// listens if it's QSK; otherwise it misses your over.
-	for (CPO_QsoStation_t *st = s_pile; st < s_pile + PILE_MAX; st++) {
+	for (CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
 		st->call_10ms = 0;
-		if (st->on && st != s_st && CWSYNTH_IsSending(VOICE(st))) {
+		if (st->on && st != s.st && CWSYNTH_IsSending(VOICE(st))) {
 			if (st->qsk) {
 				CWSYNTH_Cancel(VOICE(st));
 			} else {
-				s_missed |= BIT(st);
+				s.missed |= BIT(st);
 			}
 		}
 	}
-	if (s_speaking) {
-		if (!s_st->qsk) {
+	if (s.speaking) {
+		if (!s.st->qsk) {
 			// it can't hear you over its own sending
 			Notice(NOTICE_DOUBLED);
 			return;
 		}
 		// A QSK station hears you between its own elements: it stops and listens
-		CWSYNTH_Cancel(VOICE(s_st));
-		s_speaking = false;
-		s_state = s_after;
-		if (s_state == QSO_DONE) {
+		CWSYNTH_Cancel(VOICE(s.st));
+		s.speaking = false;
+		s.state = s.after;
+		if (s.state == QSO_DONE) {
 			Done(true, NOTICE_LOGGED);
 		}
 	}
@@ -1404,12 +1521,12 @@ void CPO_Qso_OnChar(char ch, bool word_gap)
 	}
 	// More keying after the pause that ended the over holds the station's reply, and
 	// it hears the whole over again
-	s_over_heard = false;
-	s_reply_due = false;
+	s.over_heard = false;
+	s.reply_due = false;
 
 	// and a word of its own, even with no word gap around it
 	const char *prosign = ProsignWord(ch);
-	if ((word_gap || s_word_done || prosign) && s_over_len) {
+	if ((word_gap || s.word_done || prosign) && s.over_len) {
 		AddToOver(' ');
 	}
 	if (prosign) {
@@ -1419,8 +1536,8 @@ void CPO_Qso_OnChar(char ch, bool word_gap)
 	} else {
 		AddToOver(ch);
 	}
-	s_word_done = prosign != NULL;
-	s_last_char_ms = millis();
+	s.word_done = prosign != NULL;
+	s.last_char_ms = millis();
 }
 
 void CPO_Qso_Tick10ms(void)
@@ -1428,14 +1545,14 @@ void CPO_Qso_Tick10ms(void)
 	const bool idle = CW_KeyerIsIdle();
 	bool busy = false;   // a station sending, or about to call
 
-	if (s_notice_10ms > 0 && --s_notice_10ms == 0) {
+	if (s.notice_10ms > 0 && --s.notice_10ms == 0) {
 		gUpdateDisplay = true;
 	}
 
 	// Each station's level comes down as the pile grows, so their calls sum clear of
 	// the DAC's limits. A call due goes out once you've stopped sending.
 	const uint32_t top = CPO_StationGain() * 2u / (PileCount() + 1u);
-	for (CPO_QsoStation_t *st = s_pile; st < s_pile + PILE_MAX; st++) {
+	for (CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
 		if (!st->on) {
 			continue;
 		}
@@ -1448,66 +1565,66 @@ void CPO_Qso_Tick10ms(void)
 
 	// Your rate fades, the band thins out while you're quiet, and callers waiting
 	// through your QSO with another lose patience
-	if (++s_rate_10ms >= 100) {
-		s_rate_10ms = 0;
-		s_rate -= (s_rate + RATE_QSO - 1) / RATE_QSO;
+	if (++s.rate_10ms >= 100) {
+		s.rate_10ms = 0;
+		s.rate -= (s.rate + RATE_QSO - 1) / RATE_QSO;
 	}
-	if (idle && !busy && !s_over_len && !s_reply_due) {
-		if (++s_quiet_10ms >= QUIET_10MS) {
-			s_quiet_10ms = 0;
-			s_activity -= (s_activity > 0);
+	if (idle && !busy && !s.over_len && !s.reply_due) {
+		if (++s.quiet_10ms >= QUIET_10MS) {
+			s.quiet_10ms = 0;
+			s.activity -= (s.activity > 0);
 		}
 	} else {
-		s_quiet_10ms = 0;
+		s.quiet_10ms = 0;
 	}
-	if (s_st && ++s_drain_10ms >= DRAIN_10MS) {
-		s_drain_10ms = 0;
-		for (CPO_QsoStation_t *st = s_pile; st < s_pile + PILE_MAX; st++) {
-			if (st->on && st != s_st) {
+	if (s.st && ++s.drain_10ms >= DRAIN_10MS) {
+		s.drain_10ms = 0;
+		for (CPO_QsoStation_t *st = s.pile; st < s.pile + PILE_MAX; st++) {
+			if (st->on && st != s.st) {
 				Wait(st);
 			}
 		}
 	}
 
-	if (s_speaking) {
-		if (CWSYNTH_IsSending(VOICE(s_st))) {
+	if (s.speaking) {
+		if (CWSYNTH_IsSending(VOICE(s.st))) {
 			return;
 		}
-		s_speaking = false;
-		s_state = s_after;
-		s_wait_10ms = 0;
-		if (s_state == QSO_DONE) {
+		s.speaking = false;
+		s.state = s.after;
+		s.wait_10ms = 0;
+		if (s.state == QSO_DONE) {
 			Done(true, NOTICE_LOGGED);
 		}
 		gUpdateDisplay = true;
 		return;
 	}
 
-	if (s_over_len && !s_over_heard && idle && millis_since(s_last_char_ms) >= OverGapMs()) {
-		s_over_heard = true;
+	if (s.over_len && !s.over_heard && idle && millis_since(s.last_char_ms) >= OverGapMs()) {
+		s.over_heard = true;
 		Hear();
-		if (!s_reply_due) {
+		if (!s.reply_due) {
 			ClearOver();
 		}
 		gUpdateDisplay = true;
 	}
 
-	if (s_reply_due) {
+	if (s.reply_due) {
 		// its reaction time runs while you're quiet
 		if (!idle) {
 			return;
 		}
-		if (s_reply_10ms > 0) {
-			s_reply_10ms--;
+		if (s.reply_10ms > 0) {
+			s.reply_10ms--;
 			return;
 		}
-		s_reply_due = false;
+		s.reply_due = false;
 		ClearOver();
 		CW_ClearTxDisplay();
-		CWSYNTH_Send(VOICE(s_st), s_say, s_st->wpm, s_st->eff);
-		s_speaking = CWSYNTH_IsSending(VOICE(s_st));
-		if (!s_speaking) {
-			s_state = s_after;   // no synthesizer: on as if it had sent
+		CWSYNTH_Send(VOICE(s.st), s.say, s.st->wpm, s.st->eff);
+		s.speaking = CWSYNTH_IsSending(VOICE(s.st));
+		if (!s.speaking) {
+			s.state = s.after;   // no synthesizer: on as if it had sent
 		}
 		gUpdateDisplay = true;
 		return;
@@ -1515,32 +1632,32 @@ void CPO_Qso_Tick10ms(void)
 
 	// Silence while they wait on you. After a QSO the pile calls; unanswered, it calls
 	// again, as long as its patience holds.
-	if (!idle || s_over_len || busy) {
-		s_wait_10ms = 0;
+	if (!idle || s.over_len || busy) {
+		s.wait_10ms = 0;
 		return;
 	}
-	s_wait_10ms++;
-	if ((s_state == QSO_DONE && PileCount() && s_wait_10ms >= s_tail_10ms)
-		|| (s_state == QSO_ANSWER && s_wait_10ms >= ANSWER_WAIT_10MS)) {
-		const bool after_qso = s_state == QSO_DONE;
-		Round(PILE_ALL, (after_qso && s_quick) ? 1 : 0, false);
-		s_state = PileCount() ? QSO_ANSWER : QSO_DONE;
-		if (!after_qso && s_state == QSO_DONE) {
+	s.wait_10ms++;
+	if ((s.state == QSO_DONE && PileCount() && s.wait_10ms >= s.tail_10ms)
+		|| (s.state == QSO_ANSWER && s.wait_10ms >= ANSWER_WAIT_10MS)) {
+		const bool after_qso = s.state == QSO_DONE;
+		Round(PILE_ALL, (after_qso && s.quick) ? 1 : 0, false);
+		s.state = PileCount() ? QSO_ANSWER : QSO_DONE;
+		if (!after_qso && s.state == QSO_DONE) {
 			Notice(NOTICE_LEFT);
 		}
 		gUpdateDisplay = true;
-		s_wait_10ms = 0;
-	} else if (s_state == QSO_CONFIRM && s_wait_10ms >= CONFIRM_WAIT_10MS) {
-		if (s_prompted) {
+		s.wait_10ms = 0;
+	} else if (s.state == QSO_CONFIRM && s.wait_10ms >= CONFIRM_WAIT_10MS) {
+		if (s.prompted) {
 			Done(false, NOTICE_NOT_LOGGED);
 		} else {
-			s_prompted = true;
+			s.prompted = true;
 			SayStart();
 			Say("?");
 			Reply(QSO_CONFIRM);
 		}
-		s_wait_10ms = 0;
-	} else if (s_state == QSO_DITDIT && s_wait_10ms >= DITDIT_WAIT_10MS) {
+		s.wait_10ms = 0;
+	} else if (s.state == QSO_DITDIT && s.wait_10ms >= DITDIT_WAIT_10MS) {
 		Done(true, NOTICE_LOGGED);
 	}
 }
@@ -1548,27 +1665,20 @@ void CPO_Qso_Tick10ms(void)
 bool CPO_Qso_GetHint(char out[CPO_QSO_LINE_SIZE])
 {
 	// Only how to start: the rest goes by ear, as on the air
-	if (s_my[0]) {
+	if (s.my[0]) {
 		return false;
 	}
-	strcpy(out, "CQ DE your call K");
+	FW_ASSETS_STRCPY(out, NOTICES, NOTICE_HINT);
 	return true;
 }
 
 bool CPO_Qso_GetNotice(char out[CPO_QSO_LINE_SIZE])
 {
-	if (s_notice_10ms == 0) {
+	if (s.notice_10ms == 0) {
 		return false;
 	}
-	// Each notice's text, taking your call or the one logged
-	static const char *const TEXT[] = {
-		[NOTICE_DOUBLED]    = "Doubled: unheard",
-		[NOTICE_OP]         = "Op %s",
-		[NOTICE_NO_CALL]    = "DE your call?",
-		[NOTICE_LEFT]       = "No callers left",
-		[NOTICE_LOGGED]     = "Logged %s",
-		[NOTICE_NOT_LOGGED] = "Not logged",
-	};
-	sprintf_(out, TEXT[s_notice], (s_notice == NOTICE_OP) ? s_my : s_logged);
+	char text[CPO_QSO_LINE_SIZE];
+	FW_ASSETS_STRCPY(text, NOTICES, s.notice);
+	sprintf_(out, text, (s.notice == NOTICE_OP) ? s.my : s.logged);
 	return true;
 }

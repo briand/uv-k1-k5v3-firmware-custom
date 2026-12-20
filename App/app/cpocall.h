@@ -69,6 +69,9 @@ uint32_t CPO_Call_Rand(void);
 // 5 key: clear the line and restart the current callsign unscored (replayed in copy)
 void CPO_Call_Restart(void);
 
+// True in the callsign drills, send and copy
+bool CPO_Call_IsDrill(void);
+
 // True in the modes that play the callsign for the operator to copy
 bool CPO_Call_IsCopyMode(void);
 
