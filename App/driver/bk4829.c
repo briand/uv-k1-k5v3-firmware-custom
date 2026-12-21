@@ -1130,6 +1130,15 @@ void BK4819_StopTxTone(void)
 	BK4819_WriteRegister(BK4819_REG_30, reg_30_cache & ~BK4819_REG_30_ENABLE_TX_DSP);
 }
 
+#ifdef ENABLE_CW_MODULATOR
+// CW key-up: clear only PA_GAIN relative to the current (TX-link) state, leaving
+// TX_DSP on so the sidetone path doesn't switch. BK4819_EnableTXLink sets it again.
+void BK4819_ClearTxPaGain(void)
+{
+	BK4819_WriteRegister(BK4819_REG_30, reg_30_cache & ~BK4819_REG_30_ENABLE_PA_GAIN);
+}
+#endif
+
 void BK4819_TurnsOffTones_TurnsOnRX(void)
 {
     BK4819_WriteRegister(BK4819_REG_70, 0);

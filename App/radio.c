@@ -1629,11 +1629,14 @@ void RADIO_CW_Suspend(void)
 	// Set PA bias to 0
 	BK4819_SetupPowerAmplifier(0, 0);
 
-	BK4819_StopTxTone();
+	// Take the RF down with PA_GAIN (no carrier leak between elements, issue #7),
+	// keeping TX_DSP on and the AF on ALAM: switching either clicks the sidetone.
+	// Tone1 is frozen at 0 Hz rather than turned off (REG_70 = 0 clicks too). The
+	// level it holds is faded out by the DAC ramp at the hang's end (cwapp.c), and
+	// RADIO_CW_BeginResume restores all of it at the next key-down.
+	BK4819_ClearTxPaGain();
+	BK4819_SetScrambleFrequencyControlWord(0);
 
-	// by doing this right after dropping tone, we don't hear a pop when going to RX
-	BK4819_SetAF(BK4819_AF_BASEBAND2);
-	
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
 }
