@@ -14,13 +14,21 @@
 #
 
 
-from serial import Serial
+from serial import Serial, SerialException
 import msg as mm
 from datetime import datetime
+from time import monotonic
 import math
 
 
 _QUIT = "quit"
+
+# The first page also erases the whole application area, so allow for that
+_PAGE_TIMEOUT_S = 10
+
+
+class ProgError(Exception):
+    pass
 
 
 class Programmer:
@@ -29,6 +37,7 @@ class Programmer:
         self._ser = ser
         self._fw_image = fw_image
         self.bl_ver = bl_ver
+        self.done = False
         self._state = _Init(self)
         # self._state = _Logging(self)
 
@@ -229,19 +238,42 @@ class _ProgFw(_State):
         self.page_index = 0
         self.page_cnt = page_cnt
         self.expect_resp = False
+        self.deadline = 0
 
     def loop(self) -> _State | None:
+        try:
+            return self._loop()
+        except (SerialException, OSError) as e:
+            # The bootloader starts the firmware right after the last page, and
+            # its USB port may vanish before we read that last reply.
+            if self.expect_resp and self.page_index == self.page_cnt - 1:
+                return self._done()
+            raise ProgError("serial port lost: {}".format(e))
+
+    def _done(self):
+        print()
+        print("Firmware program done")
+        self.prog.done = True
+        # return _Logging(self.prog)
+        return _QUIT
+
+    def _loop(self) -> _State | None:
 
         if not self.expect_resp:
 
             print(
-                "Programming page {} / {}..".format(self.page_index + 1, self.page_cnt)
+                "\rProgramming page {} / {}..".format(
+                    self.page_index + 1, self.page_cnt
+                ),
+                end="",
+                flush=True,
             )
 
             msg = self.make_msg(self.page_index)
             self.send_msg(msg)
 
             self.expect_resp = True
+            self.deadline = monotonic() + _PAGE_TIMEOUT_S
             return None
 
         # ------------
@@ -249,6 +281,9 @@ class _ProgFw(_State):
 
         msg = self.recv_msg()
         if not msg:
+            if monotonic() > self.deadline:
+                print()
+                raise ProgError("no reply to page {}".format(self.page_index + 1))
             return None
 
         if mm.MSG_PROG_FW_RESP != msg.get_msg_type():
@@ -261,12 +296,12 @@ class _ProgFw(_State):
         err = msg.get_hw_LE(10)
 
         if 0 != err:
-            print(
-                "Programming failed: err = {}, page index = {}".format(err, page_index)
+            # Don't retry: the bootloader refuses every further page once one has
+            # failed, until programming restarts from the first page.
+            print()
+            raise ProgError(
+                "bootloader refused page {}: err = {}".format(page_index + 1, err)
             )
-            # Retry
-            self.expect_resp = False
-            return None
 
         self.page_index += 1
         self.expect_resp = False
@@ -274,9 +309,7 @@ class _ProgFw(_State):
         if self.page_index < self.page_cnt:
             return None
 
-        print("Firmware program done")
-        # return _Logging(self.prog)
-        return _QUIT
+        return self._done()
 
     def make_msg(self, page_index: int):
 
