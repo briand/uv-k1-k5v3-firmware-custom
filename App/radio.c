@@ -21,6 +21,9 @@
 #include "app/cwkeyer.h"
 #include "app/cwapp.h"
 #include "app/cwrit.h"
+#ifdef ENABLE_CW_EDGE_SWEEP
+#include "app/cwedge.h"
+#endif
 #endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
     #include "app/app.h"
@@ -1629,10 +1632,28 @@ void RADIO_CW_Suspend(void)
 	// Set PA bias to 0
 	BK4819_SetupPowerAmplifier(0, 0);
 
+#ifdef ENABLE_CW_EDGE_SWEEP
+	const uint8_t v = gCW_EdgeVariant;
+	if (v & CW_EDGE_KEEP) {
+		// TX_DSP and ALAM stay until the hang time ends (cwapp.c). Clearing TX_DSP
+		// was the issue #7 fix for the chirp between elements; these take the RF
+		// down another way.
+		if (v & CW_EDGE_PA_OFF)
+			BK4819_WriteRegister(BK4819_REG_36, 0);
+		if (v & CW_EDGE_PA_GAIN)
+			BK4819_ClearReg30Bits(BK4819_REG_30_ENABLE_PA_GAIN);
+		if (v & CW_EDGE_TONE1_OFF)
+			BK4819_WriteRegister(BK4819_REG_70, 0);  // the next key-down's gain write turns it on
+		else
+			BK4819_SetScrambleFrequencyControlWord(0);
+	} else
+#endif
+	{
 	BK4819_StopTxTone();
 
 	// by doing this right after dropping tone, we don't hear a pop when going to RX
 	BK4819_SetAF(BK4819_AF_BASEBAND2);
+	}
 	
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);

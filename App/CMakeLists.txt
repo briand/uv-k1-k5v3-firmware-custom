@@ -249,6 +249,14 @@ endif()
 enable_feature(ENABLE_CW_SIDETONE_SWEEP
     app/cwsweep.c
 )
+# Break-in sidetone edge sweep (long-press 9 in CW), test builds only. It transmits:
+# ./compile-firmware.sh CW -DENABLE_CW_EDGE_SWEEP=ON
+if(ENABLE_CW_EDGE_SWEEP AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_CW_EDGE_SWEEP requires ENABLE_FEAT_NR7Y_CW")
+endif()
+enable_feature(ENABLE_CW_EDGE_SWEEP
+    app/cwedge.c
+)
 
 # Millis support
 enable_feature(ENABLE_MILLIS

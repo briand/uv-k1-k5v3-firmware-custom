@@ -26,6 +26,9 @@
 #include "app/cwmacro.h"
 #include "app/cwpopup.h"
 #include "app/cwrit.h"
+#ifdef ENABLE_CW_EDGE_SWEEP
+#include "app/cwedge.h"
+#endif
 #include "app/action.h"
 #include "app/app.h"
 #include "app/menu.h"
@@ -416,6 +419,17 @@ static void UpdateNoiseReturn(void)
 }
 #endif
 
+#ifdef ENABLE_CW_EDGE_SWEEP
+#define CW_EDGE_SETTLE_MS 30u
+static bool     s_edgeCleared;   // TX_DSP has been cleared this return
+static uint32_t s_edgeClearMs;
+
+static uint32_t EdgeRampMs(uint8_t v)  // the DAC ramp down at the hang's end
+{
+    return (v & CW_EDGE_RAMP_120) ? 120u : CW_RAMP_MS;
+}
+#endif
+
 static void UpdateRxReturn(void)
 {
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
@@ -425,12 +439,27 @@ static void UpdateRxReturn(void)
     }
 #endif
     if (gCW_State == CW_SUSPENDED) {
+#ifdef ENABLE_CW_EDGE_SWEEP
+        // the overlap variant starts the ramp early, so it ends with the hang time
+        uint32_t hang = gEeprom.CW_HANG_10MS * 10u;
+        if ((gCW_EdgeVariant & CW_EDGE_OVERLAP) && CanRamp())
+            hang = hang > EdgeRampMs(gCW_EdgeVariant) ? hang - EdgeRampMs(gCW_EdgeVariant) : 0;
+        if (millis_since(gCW_SuspendCounter_1ms) < hang)
+            return;
+#else
         if (millis_since(gCW_SuspendCounter_1ms) < gEeprom.CW_HANG_10MS * 10u)
             return;
+#endif
 
         const bool quiet = CanRamp();
+#ifdef ENABLE_CW_EDGE_SWEEP
+        const uint8_t v = gCW_EdgeVariant;
+#endif
         if (quiet) {
             if (s_ramp != RAMP_DOWN) {
+#ifdef ENABLE_CW_EDGE_SWEEP
+                s_edgeCleared = false;
+#endif
                 s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
                 s_lastGain = s_startGain;
                 s_rampStart = millis();
@@ -438,11 +467,30 @@ static void UpdateRxReturn(void)
                 return;
             }
             const uint32_t ms = millis_since(s_rampStart);
-            if (ms < CW_RAMP_MS) {
-                SetRampGain((s_startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
+#ifdef ENABLE_CW_EDGE_SWEEP
+            const uint32_t down = EdgeRampMs(v);
+#else
+            const uint32_t down = CW_RAMP_MS;
+#endif
+            if (ms < down) {
+                SetRampGain((s_startGain * (down - ms) + down / 2) / down);
                 return;
             }
             SetRampGain(0);
+#ifdef ENABLE_CW_EDGE_SWEEP
+            // TX_DSP stayed on through the hang: clear it at DAC gain 0, then let it
+            // settle (the quieter order in the candidate sweep)
+            if (v & CW_EDGE_KEEP) {
+                if (!s_edgeCleared) {
+                    BK4819_StopTxTone();
+                    s_edgeCleared = true;
+                    s_edgeClearMs = millis();
+                    return;
+                }
+                if (millis_since(s_edgeClearMs) < CW_EDGE_SETTLE_MS)
+                    return;
+            }
+#endif
         }
         gCW_SuspendCounter_1ms = 0;
         gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
@@ -577,6 +625,10 @@ void CW_AppUpdate(void)
 		action = CW_PlaybackHandleState();
 	else
 		action = CW_HandleState();
+#ifdef ENABLE_CW_EDGE_SWEEP
+	if (!fromPlayback)
+		action = CW_Edge_Poll(action);  // the edge sweep's pattern, test builds only
+#endif
 
 	// ---- transmit timeout: a stuck key or paddle drops TX and locks keying out ----
 	CW_GuardEvent_t guard;

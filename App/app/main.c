@@ -45,6 +45,9 @@
 #include "app/cwapp.h"
 #include "app/cwpopup.h"
 #include "app/cwrit.h"
+#ifdef ENABLE_CW_EDGE_SWEEP
+#include "app/cwedge.h"
+#endif
 #endif
 
 #include "audio.h"
@@ -534,6 +537,13 @@ static void MAIN_Key_DIGITS(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 					gUpdateDisplay = true;
 					return;
 				}
+				#ifdef ENABLE_CW_EDGE_SWEEP
+				// break-in edge sweep, test builds only: it transmits, use a dummy load
+				if (Key == KEY_9 && gTxVfo->Modulation == MODULATION_CW && gEeprom.CW_BREAKIN_ENABLE) {
+					CW_Edge_Toggle();
+					return;
+				}
+				#endif
 				#endif
 
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER

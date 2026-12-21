@@ -118,6 +118,9 @@ void     BK4819_EnterTxMute(void);
 void     BK4819_ExitTxMute(void);
 void     BK4819_Sleep(void);
 void     BK4819_StopTxTone(void);
+#ifdef ENABLE_CW_EDGE_SWEEP
+void     BK4819_ClearReg30Bits(uint16_t bits);
+#endif
 void     BK4819_TurnsOffTones_TurnsOnRX(void);
 #if defined(ENABLE_AIRCOPY) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     void     BK4819_SetupAircopy(void);

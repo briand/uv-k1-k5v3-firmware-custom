@@ -1130,6 +1130,14 @@ void BK4819_StopTxTone(void)
 	BK4819_WriteRegister(BK4819_REG_30, reg_30_cache & ~BK4819_REG_30_ENABLE_TX_DSP);
 }
 
+#ifdef ENABLE_CW_EDGE_SWEEP
+// Clears bits of REG_30 relative to its current state, as BK4819_StopTxTone does for TX_DSP
+void BK4819_ClearReg30Bits(uint16_t bits)
+{
+	BK4819_WriteRegister(BK4819_REG_30, reg_30_cache & ~bits);
+}
+#endif
+
 void BK4819_TurnsOffTones_TurnsOnRX(void)
 {
     BK4819_WriteRegister(BK4819_REG_70, 0);
