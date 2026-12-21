@@ -89,6 +89,9 @@
 #ifdef ENABLE_CODE_PRACTICE
 #include "app/cpo.h"
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 #include "ui/welcome.h"
 
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -890,6 +893,9 @@ void APP_StartListening(FUNCTION_Type_t function)
 #ifdef ENABLE_VOICE
     if (gVoiceWriteIndex == 0)       // AM/FM RX mode will be set when the voice has finished
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    if (!CW_EnunciateOwnsAudio())    // set when the CW enunciation gives the audio back
+#endif
         RADIO_SetModulation(gRxVfo->Modulation);  // no need, set it now
 
     // Enable PA after BK4819 is in the correct AF mode, so any REG_47
@@ -1442,6 +1448,18 @@ static void HandleVox(void)
 }
 #endif
 
+#ifdef ENABLE_CW_MODULATOR
+static bool s_boot_monitor_triggered;
+
+// The boot trigger in APP_Update has yet to open the CW/SSB monitor. True only
+// until the next APP_Update pass, which opens it.
+bool APP_BootMonitorPending(void)
+{
+    return !s_boot_monitor_triggered && gMonitor &&
+        gCurrentFunction != FUNCTION_MONITOR && !gReducedService;
+}
+#endif
+
 void APP_Update(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -1576,7 +1594,11 @@ void APP_Update(void)
         && !UI_MAIN_ShouldHoldScanResume())
 #else
     if (!SCANNER_IsScanning() && gScanStateDir != SCAN_OFF && gScheduleScanListen && !gPttIsPressed
-        && !UI_MAIN_ShouldHoldScanResume())
+        && !UI_MAIN_ShouldHoldScanResume()
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        && !CW_EnunciateIsBusy()
+#endif
+        )
 #endif
     {   // scanning
         CHFRSCANNER_ContinueScanning();
@@ -1618,6 +1640,9 @@ void APP_Update(void)
 #ifdef ENABLE_VOICE
         && gVoiceWriteIndex == 0
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        && !CW_EnunciateIsBusy()
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
         && !gFmRadioMode
 #endif
@@ -1657,6 +1682,9 @@ void APP_Update(void)
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+            || CW_EnunciateIsBusy()
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
             || gFmRadioMode
 #endif
@@ -1678,6 +1706,9 @@ void APP_Update(void)
     if (gPowerSaveCountdownExpired && gCurrentFunction == FUNCTION_POWER_SAVE
 #ifdef ENABLE_VOICE
         && gVoiceWriteIndex == 0
+#endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        && !CW_EnunciateIsBusy()
 #endif
     ) {
         static bool goToSleep;
@@ -2067,14 +2098,10 @@ void APP_TimeSlice10ms(void)
     // We wait until after the display has drawn (we are past GUI_DisplayScreen)
     // to avoid the lockup glitch that occurred when calling this before the
     // main loop.  The static flag ensures this fires exactly once per power-on.
+    if (APP_BootMonitorPending())
     {
-        static bool s_boot_monitor_triggered = false;
-        if (!s_boot_monitor_triggered && gMonitor &&
-            gCurrentFunction != FUNCTION_MONITOR && !gReducedService)
-        {
-            s_boot_monitor_triggered = true;
-            ACTION_Monitor();
-        }
+        s_boot_monitor_triggered = true;
+        ACTION_Monitor();
     }
 #endif
 

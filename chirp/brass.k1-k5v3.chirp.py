@@ -941,6 +941,7 @@ _NR7Y_ACTIONS_CW = {
     43: "REPEAT CW MSG 3",
     44: "REPEAT CW MSG 4",
     45: "PROPER ROGER",
+    46: "CW READ ITEM",
 }
 
 # The action number v1.4 and older stored -> its fixed ID, applied with the
@@ -1121,8 +1122,9 @@ _NR7Y_CW_FIELDS = {
     "qso_difficulty":  (17, 0, len(_NR7Y_CW_QSO_DIFFICULTIES) - 1, 0),
     "qso_pile":        (18, 1, _NR7Y_CW_QSO_PILE_MAX, _NR7Y_CW_QSO_PILE_DEFAULT),
     "call_len":        (19, _NR7Y_CW_CALL_LEN_MIN, _NR7Y_CW_CALL_LEN_MAX, _NR7Y_CW_CALL_LEN_DEFAULT),
+    "enunciate":       (20, 0, 1, 0),
 }
-_NR7Y_CW_SETTINGS_SIZE = 20
+_NR7Y_CW_SETTINGS_SIZE = 21
 
 
 def _nr7y_unpack_v1_cw_settings(old):
@@ -4606,6 +4608,24 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         except Exception as e:
             LOG.error("CW Farnsworth auto: %s", e)
 
+        # CW enunciation
+        try:
+            en_opts = ["OFF", "ON"]
+            rs_en = RadioSetting("cw_enunciate", "CW Enunciation (CWenun)",
+                                 RadioSettingValueList(en_opts,
+                                                       en_opts[self._cw_get("enunciate")]))
+            rs_en.set_doc("Read the menu out in CW on the sidetone as it is moved "
+                          "through: each category, item and value. Also sends the "
+                          "mode after a MODE change, CPO on entering code practice, "
+                          "and a 5 at each step of the CW SPEED popup, which then "
+                          "stays open until closed. The CW READ ITEM key action "
+                          "works whatever this is set to. Powering on with side "
+                          "key 2 held turns this on and sets side key 2 to CW READ "
+                          "ITEM (short) and CW SPEED (long).")
+            cw.append(rs_en)
+        except Exception as e:
+            LOG.error("CW enunciation: %s", e)
+
         # Code practice band noise
         try:
             noise_opts = ["OFF", "ON"]
@@ -4784,6 +4804,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                              0 if idx == 0 else _NR7Y_CW_FARNSWORTH_WPM_MIN + idx - 1)
             elif name == "cw_farnsworth_auto":
                 self._cw_set("farnsworth_auto", ["OFF", "ON"].index(str(element.value)))
+            elif name == "cw_enunciate":
+                self._cw_set("enunciate", ["OFF", "ON"].index(str(element.value)))
             elif name == "cw_practice_noise":
                 self._cw_set("noise", ["OFF", "ON"].index(str(element.value)))
             elif name == "cw_practice_noise_level":

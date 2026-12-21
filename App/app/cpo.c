@@ -54,6 +54,9 @@
 #ifdef ENABLE_CW_SIDETONE_SWEEP
 #include "app/cwsweep.h"
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 
 #ifdef ENABLE_CODE_PRACTICE
 
@@ -706,6 +709,9 @@ void CPO_Enter(void)
 	s.row = 0;
 	s.popup = POPUP_NONE;
 	s.changed = false;
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	CW_Enunciate("CPO");
+#endif
 }
 
 void CPO_Exit(void)

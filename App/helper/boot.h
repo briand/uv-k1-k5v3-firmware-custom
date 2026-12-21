@@ -33,6 +33,9 @@ enum BOOT_Mode_t
     #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
         BOOT_MODE_MULTIBOOT,
     #endif
+    #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        BOOT_MODE_BLIND,    // side 2 alone: CW enunciation on, side 2 reads the display
+    #endif
 };
 
 typedef enum BOOT_Mode_t BOOT_Mode_t;

@@ -145,7 +145,7 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 // Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS). The layout is the
 // same on every CW build: FMC's byte is always reserved, even with FMC off, so
 // turning FMC on or off never moves a setting.
-#define CW_SETTINGS_SIZE          20
+#define CW_SETTINGS_SIZE          21
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
@@ -289,7 +289,8 @@ enum ACTION_OPT_t {
     ACTION_OPT_REPEAT_CWMSG3     = 43,
     ACTION_OPT_REPEAT_CWMSG4     = 44,
     ACTION_OPT_CW_PROPER_ROGER   = 45,
-    ACTION_OPT_CW_END            = 46,   // one past the last CW action
+    ACTION_OPT_CW_READ           = 46,   // CW READ ITEM: CW enunciation of the menu or display
+    ACTION_OPT_CW_END            = 47,   // one past the last CW action
 
 #ifdef ENABLE_CW_MODULATOR
     ACTION_OPT_LEN            = ACTION_OPT_CW_END
@@ -509,6 +510,7 @@ typedef struct {
 			uint8_t CW_QSO_DIFFICULTY;        // QSO drill, CW_QSO_EASY to CW_QSO_HARD
 			uint8_t CW_QSO_PILE;              // QSO drill, most callers at once, 1 to CW_QSO_PILE_MAX
 			uint8_t CW_CALL_LEN;              // practice callsigns, at most this long, CW_CALL_LEN_MIN to _MAX
+			uint8_t CW_ENUNCIATE;             // CWenun: read menus and changes out in CW
 		};
 		uint8_t CW_SETTINGS[CW_SETTINGS_SIZE];
 	};
@@ -608,7 +610,7 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +6  reserved (2)
 //   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140);
 //       +22 is FMC_HANG_10MS, reserved on every CW build even with FMC off
-//   +28 reserved for new gEeprom values (36)
+//   +29 reserved for new gEeprom values (35)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8

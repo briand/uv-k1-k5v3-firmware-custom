@@ -62,6 +62,7 @@
 #include "app/cwapp.h"
 #include "app/cwkeyer.h"
 #include "app/cwpopup.h"
+#include "app/cwenunciate.h"
 
     #ifdef ENABLE_CODE_PRACTICE
         #include "app/cpo.h"
@@ -145,6 +146,9 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 	[ACTION_OPT_CW_SPEED] = &CW_Popup_Speed,
 	[ACTION_OPT_CW_KEY_INPUT] = &CW_Popup_StepKeyInput,
 	[ACTION_OPT_CW_BREAK_IN] = &ACTION_CWBreakIn,
+	#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	[ACTION_OPT_CW_READ] = &CW_EnunciateRead,
+	#endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -193,6 +197,7 @@ static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
 static_assert(ACTION_OPT_CW_KEY_INPUT == 32);
 static_assert(ACTION_OPT_CW_PROPER_ROGER == 45);
+static_assert(ACTION_OPT_CW_READ == 46);
 
 uint8_t ACTION_Step(uint8_t action, int8_t direction, uint8_t first)
 {
@@ -430,6 +435,11 @@ void ACTION_SwitchDemodul(void)
 
 	// Reconfigure radio path now (not only on later key release/save handling).
 	gFlagReconfigureVfos = true;
+#endif
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	// starts once the reconfigure is done, so it plays in the new mode's audio path
+	CW_Enunciate(gModulationStr[gTxVfo->Modulation]);
 #endif
 
 

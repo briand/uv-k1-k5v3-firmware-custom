@@ -19,6 +19,9 @@
     #include "app/fm.h"
 #endif
 #include "audio.h"
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    #include "app/cwenunciate.h"
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "driver/bk1080.h"
 #endif
@@ -81,6 +84,13 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep)
 
     if (Beep >= ARRAY_SIZE(BEEP_Classic_array))
         return;
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    // a key press interrupts a CW enunciation, which would lose its tone setup to
+    // the beep anyway. One just asked for is only waiting, and goes on after.
+    if (CW_EnunciateIsPlaying())
+        CW_EnunciateStop();
+#endif
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     if (gFmRadioMode)

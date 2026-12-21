@@ -41,6 +41,9 @@
 #ifdef ENABLE_CODE_PRACTICE
 #include "app/cpo.h"
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 #ifdef ENABLE_CW_MODULATOR
 #include "app/cwapp.h"
 #include "app/cwpopup.h"
@@ -939,6 +942,9 @@ static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
 #endif
             #ifdef ENABLE_VOICE
                 gAnotherVoiceID   = VOICE_ID_MENU;
+            #endif
+            #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+                CW_EnunciateMenu();  // the first category, once the menu is drawn
             #endif
         }
         else {

@@ -106,6 +106,11 @@ bool CW_LocalSidetoneHeld(void)
 	return s_app.local_sidetone_held;
 }
 
+bool CW_LocalSidetoneKeyed(void)
+{
+	return s_app.local_keyed;
+}
+
 // The local sidetone's tone, always on the BK4819's tone generator. Practice hears of
 // it too, to drop its stations and band noise out from under your sending.
 static void LocalToneOn(bool cue)

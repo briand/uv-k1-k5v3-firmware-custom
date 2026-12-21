@@ -402,7 +402,8 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         X(ACTION_OPT_REPEAT_CWMSG2,    "RPT\nCW MSG2") \
         X(ACTION_OPT_REPEAT_CWMSG3,    "RPT\nCW MSG3") \
         X(ACTION_OPT_REPEAT_CWMSG4,    "RPT\nCW MSG4") \
-        X(ACTION_OPT_CW_PROPER_ROGER,  "PROPER\nROGER")
+        X(ACTION_OPT_CW_PROPER_ROGER,  "PROPER\nROGER") \
+        X(ACTION_OPT_CW_READ,          "CW READ\nITEM")
     #define SIDEFUNCTION_CW_MASK \
         ((1ull << ACTION_OPT_CW_END) - (1ull << ACTION_OPT_CW_FIRST))
 #else
@@ -638,6 +639,9 @@ static const uint8_t CatDisplay[] = {
 static const uint8_t CatTimers[]  = { MENU_TOT, MENU_SET_TOT, MENU_SET_EOT, MENU_SET_TMR };
 static const uint8_t CatAudio[]   = {
     MENU_MIC, MENU_MIC_BAR, MENU_BEEP,
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    MENU_CW_ENUNCIATE,
+#endif
 #ifdef ENABLE_FEAT_F4HWN_VOL
     MENU_SET_VOL,
 #endif
@@ -964,6 +968,38 @@ static const char *UI_MENU_Name(uint8_t index, char *buffer)
     return buffer;
 }
 
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+// The value UI_DisplayMenu last drew, for CW enunciation
+static char s_read_value[40];
+
+void UI_MENU_GetReadText(char *pText, uint8_t size)
+{
+    char name[MENU_NAME_SIZE];
+    const char *pRead = s_read_value;
+
+    pText[0] = '\0';
+
+#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+    if (gMenuLevel == MENU_LEVEL_CAT)
+    {
+        if (gMenuCursor < gMenuListCount)
+            FW_ASSETS_ReadStr(pText, CategoryNames[gCatOrder[gMenuCursor]],
+                              size < sizeof(CategoryNames[0]) ? size : sizeof(CategoryNames[0]));
+        return;
+    }
+#endif
+
+    if (gMenuCursor >= gMenuListCount)
+        return;
+
+    if (!gIsInSubMenu)
+        pRead = UI_MENU_Name(gMenuIndices[gMenuCursor], name);
+
+    strncpy(pText, pRead, size - 1);
+    pText[size - 1] = '\0';
+}
+#endif
+
 void UI_DisplayMenu(void)
 {
     const unsigned int menu_list_width = 6; // max no. of characters on the menu list (left side)
@@ -1086,6 +1122,9 @@ void UI_DisplayMenu(void)
     top_right_badge[0] = '\0';
 
     bool already_printed = false;
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    bool read_channel = false;  // CW enunciation reads "CH <number> <String>"
+#endif
     bool cw_text_first_line = false;  // first line of String is CW text: print zeros dotted
     // Fixed-width asset table of the choice to show: first entry + entry size.
     const char *choiceTable;
@@ -1294,6 +1333,9 @@ void UI_DisplayMenu(void)
 
         case MENU_BCL:
         case MENU_BEEP:
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+        case MENU_CW_ENUNCIATE:
+#endif
         case MENU_STE:
 #ifdef ENABLE_DTMF
         case MENU_D_ST:
@@ -1335,6 +1377,9 @@ void UI_DisplayMenu(void)
         {
             if(gSubMenuSelection == MR_CHANNELS_MAX)
             {
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+                strcpy(String, "None");  // for CW enunciation
+#endif
                 UI_PrintString("None", menu_item_x1, menu_item_x2, 2, 8);
                 already_printed = true;
                 break;
@@ -1355,6 +1400,9 @@ void UI_DisplayMenu(void)
 
                 SETTINGS_FetchChannelName(String, gSubMenuSelection);
                 UI_PrintString(String[0] ? String : "--", menu_item_x1, menu_item_x2, 2, 8);
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+                read_channel = true;
+#endif
                 already_printed = true;
                 break;
             }
@@ -1377,6 +1425,9 @@ void UI_DisplayMenu(void)
                 if (edit_index < 0)
                 {   // show the channel name
                     SETTINGS_FetchChannelName(String, gSubMenuSelection);
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+                    read_channel = true;
+#endif
                     char *pPrintStr = String[0] ? String : "--";
                     UI_PrintString(pPrintStr, menu_item_x1, menu_item_x2, 2, 8);
                 }
@@ -1384,6 +1435,9 @@ void UI_DisplayMenu(void)
                 {   // show the channel name being edited
                     //UI_PrintString(edit, menu_item_x1, 0, 2, 8);
                     UI_PrintString(edit, menu_item_x1, menu_item_x2, 2, 8);
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+                    strcpy(String, edit);  // for CW enunciation
+#endif
                     if (edit_index < 10) {
                         // UI_PrintString("^", menu_item_x1 - 1 + (8 * edit_index),0, 4, 8); // show the cursor
                         uint8_t x = menu_item_x1 - 1;
@@ -2014,6 +2068,15 @@ void UI_DisplayMenu(void)
             break;
     }
 #undef MENU_SET_CHOICES
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    // for CW enunciation, before the multi-line split below cuts it up; items
+    // that draw themselves leave the last text they printed in String
+    if (read_channel)
+        sprintf(s_read_value, "CH %u %s", (unsigned)gSubMenuSelection + 1u, String);
+    else
+        strncpy(s_read_value, String, sizeof(s_read_value) - 1);
+#endif
 
     //#if !defined(ENABLE_SPECTRUM) || !defined(ENABLE_FMRADIO)
     if(gaugeLine != 0)

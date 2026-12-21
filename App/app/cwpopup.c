@@ -18,6 +18,9 @@
 
 #include "app/cwkeyer.h"
 #include "app/cwpopup.h"
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 #include "functions.h"
 #include "misc.h"
 #include "settings.h"
@@ -106,6 +109,13 @@ void CW_Popup_Show(CW_PopupKind_t kind)
 	// a keyer mode or key input waits for MENU as long as the menu itself does
 	s_pop.ticks_10ms = IsPending(kind) ? menu_timeout_500ms * 50u : CW_POPUP_SHOW_10MS;
 	gUpdateDisplay = true;
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	// a '5' (five dits) at the current speed on opening and at each step, so the
+	// speed can be judged by ear; while up/down auto-repeats it waits for the release
+	if (kind == CW_POPUP_SPEED)
+		CW_Enunciate("5");
+#endif
 }
 
 void CW_Popup_Dismiss(CW_PopupKind_t kind)
@@ -247,6 +257,18 @@ void CW_Popup_Tick10ms(void)
 		return;
 
 	// PTT in any mode closes it like keying does
-	if (gCurrentFunction == FUNCTION_TRANSMIT || --s_pop.ticks_10ms == 0)
+	if (gCurrentFunction == FUNCTION_TRANSMIT) {
+		Close(false);
+		return;
+	}
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	// with CW enunciation on the screen may not be seen, so it stays open until a key
+	// or keying closes it, and the speed can be stepped at leisure
+	if (gEeprom.CW_ENUNCIATE)
+		return;
+#endif
+
+	if (--s_pop.ticks_10ms == 0)
 		Close(false);
 }

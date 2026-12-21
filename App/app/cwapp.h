@@ -47,6 +47,7 @@ bool CW_ReturningToRx(void);
 // True while the local-only sidetone (no RF) holds the audio path, from the first
 // element until the hang time passes with the key up.
 bool CW_LocalSidetoneHeld(void);
+bool CW_LocalSidetoneKeyed(void);  // local-only sidetone tone on (code practice included)
 
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 // Practice: ramp from the sidetone back to the band noise at this AF DAC gain, without

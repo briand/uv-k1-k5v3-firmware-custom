@@ -30,6 +30,9 @@
     #include "app/fm.h"
 #endif
 #include "app/action.h"
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+#include "app/cwenunciate.h"
+#endif
 #include "app/generic.h"
 #include "app/menu.h"
 #include "app/scanner.h"
@@ -2616,8 +2619,29 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     }
 }
 
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+// What a key can change about the menu position, but the selection, packed one
+// byte each. When it or the selection moves, CW enunciation reads the new
+// position: scrolling the categories or items, going in or out of a level, or
+// changing a value.
+static uint32_t MENU_Position(void)
+{
+    uint32_t level = gIsInSubMenu;
+#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+    level |= (uint32_t)gMenuLevel << 1;
+#endif
+    return gMenuCursor | level << 8 | (uint32_t)gAskForConfirmation << 16
+        | (uint32_t)gInputBoxIndex << 24;
+}
+#endif
+
 void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    const uint32_t position  = MENU_Position();
+    const int32_t  selection = gSubMenuSelection;
+#endif
+
     switch (Key)
     {
         case KEY_0...KEY_9:
@@ -2685,4 +2709,9 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             gMenuCountdown = menu_timeout_500ms;
         }
     }
+
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+    if (MENU_Position() != position || gSubMenuSelection != selection)
+        CW_EnunciateMenu();
+#endif
 }

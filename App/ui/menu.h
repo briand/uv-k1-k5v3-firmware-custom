@@ -187,6 +187,9 @@ enum
 	MENU_CW_DISPLAY,
 	MENU_CW_GND,
 #endif
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+	MENU_CW_ENUNCIATE,
+#endif
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
     MENU_SET_SAV
 #endif
@@ -325,6 +328,11 @@ void UI_DisplayMenu(void);
 int UI_MENU_GetCurrentMenuId();
 uint8_t UI_MENU_GetMenuIdx(uint8_t id);
 uint8_t UI_MENU_GetViewPos(uint8_t id);
+#ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
+// What CW enunciation reads for the menu position: the highlighted category, the
+// highlighted item's name, or the value shown while editing an item
+void UI_MENU_GetReadText(char *pText, uint8_t size);
+#endif
 void UI_MENU_BuildView(void);
 
 #endif
