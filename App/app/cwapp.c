@@ -299,7 +299,10 @@ bool CW_ReturningToRx(void)
 // in an interrupt. Compute gain from elapsed time so a late poll skips
 // missed steps instead of stretching the rest of the ramp.
 enum { CW_RAMP_MS = 5, CW_SETTLE_MS = 2, CW_RX_GAIN = 15 };
-static enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP } s_ramp;
+// At the hang's end: the DAC fade, which ends with the hang, and the settle after
+// TX_DSP is cleared at DAC gain 0
+enum { CW_FADE_MS = 120, CW_TXDSP_SETTLE_MS = 30 };
+static enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP, RAMP_SETTLE } s_ramp;
 static uint32_t s_rampStart;
 static uint8_t s_startGain;
 static uint8_t s_lastGain;
@@ -425,25 +428,38 @@ static void UpdateRxReturn(void)
     }
 #endif
     if (gCW_State == CW_SUSPENDED) {
-        if (millis_since(gCW_SuspendCounter_1ms) < gEeprom.CW_HANG_10MS * 10u)
-            return;
+        // Key-up froze Tone1 at whatever level it was at, with TX_DSP and ALAM still
+        // on. Any step in the DAC gain moves that level, a click, so on every return,
+        // whichever path follows, the DAC fades out in the hang's last part. Then
+        // TX_DSP is cleared at gain 0 and given time to settle. A key-down in the
+        // fade or the settle resets s_ramp and resumes (RADIO_CW_BeginResume).
+        const uint32_t hang = gEeprom.CW_HANG_10MS * 10u;
+        const uint32_t fade = hang < CW_FADE_MS ? hang : CW_FADE_MS;
+        const uint32_t ms   = millis_since(gCW_SuspendCounter_1ms);
 
-        const bool quiet = CanRamp();
-        if (quiet) {
+        if (s_ramp != RAMP_SETTLE) {
+            if (ms < hang - fade)
+                return;
             if (s_ramp != RAMP_DOWN) {
                 s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
                 s_lastGain = s_startGain;
-                s_rampStart = millis();
                 s_ramp = RAMP_DOWN;
-                return;
             }
-            const uint32_t ms = millis_since(s_rampStart);
-            if (ms < CW_RAMP_MS) {
-                SetRampGain((s_startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
+            if (ms < hang) {
+                // linear, from the time left, so a late poll skips steps
+                SetRampGain((s_startGain * (hang - ms) + fade / 2) / fade);
                 return;
             }
             SetRampGain(0);
+            BK4819_StopTxTone();
+            s_rampStart = millis();
+            s_ramp = RAMP_SETTLE;
+            return;
         }
+        if (millis_since(s_rampStart) < CW_TXDSP_SETTLE_MS)
+            return;
+
+        const bool quiet = CanRamp();
         gCW_SuspendCounter_1ms = 0;
         gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
         gPttIsPressed = false;
@@ -468,6 +484,17 @@ static void UpdateRxReturn(void)
 // ---------------------------------------------------------------------------
 void CW_EndTxNow(void)
 {
+    // CW's TX_DSP stays on through the hang (RADIO_CW_Suspend): silence the DAC
+    // before clearing it, without the hang's fade
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    if (gCW_State != CW_INACTIVE && !RADIO_IsFmc(gTxVfo->Modulation))
+#else
+    if (gCW_State != CW_INACTIVE)
+#endif
+    {
+        BK4819_SetAfDacGain(0);
+        BK4819_StopTxTone();
+    }
     EndTx(false);
 }
 
