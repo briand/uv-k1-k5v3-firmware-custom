@@ -781,6 +781,21 @@ static void Unsplit(void)
 	}
 }
 
+// The length of a word a CQ opens with at the start of t, run on to a letter, else 0.
+// No call starts with one of them before a letter (Portugal's CQ7ABC is left alone).
+static uint8_t LeadWord(const char *t)
+{
+	for (const char *w = "CQ|QRZ|POTA|SOTA|WWFF|TEST|"; *w; ) {
+		const char *bar = strchr(w, '|');
+		const uint8_t len = (uint8_t)(bar - w);
+		if (strncmp(t, w, len) == 0 && t[len] >= 'A') {
+			return len;
+		}
+		w = bar + 1;
+	}
+	return 0;
+}
+
 static void Parse(CPO_QsoOver_t *o)
 {
 	static char de_call[CALL_SIZE];   // your call after DE, joined back if keyed with a gap
@@ -792,12 +807,21 @@ static void Parse(CPO_QsoOver_t *o)
 		const char *t = s.tok[i];
 		const char *prev = i ? s.tok[i - 1] : "";
 		const char *next = (i + 1 < s.tok_count) ? s.tok[i + 1] : "";
+		// The words a CQ opens with count on their own when run on to what follows, so
+		// CQDEW1ABC, CQPOTADEW1ABC and CQW1ABC give your call, not CQDEW1ABC
+		uint32_t said = 0;
+		for (uint8_t len; (len = LeadWord(t)) != 0; t += len) {
+			char word[5];
+			memcpy(word, t, len);
+			word[len] = '\0';
+			said |= Words(word);
+		}
 		const size_t n = strlen(t);
 		const bool call = IsCall(t);
 		const bool rst = HasRst(t);
 		// Words also count run on to others without a word gap: CQCQ, DEW1ABC,
 		// NAMEDREW, QTHBOSTON, UR599, 73EE
-		uint32_t said = Words(t);
+		said |= Words(t);
 
 		if (said & SAID_QRZ) {
 			if (s.state == QSO_IDLE || s.state == QSO_DONE) {
