@@ -64,6 +64,7 @@ macro(enable_feature feature)
 endmacro()
 
 # compile options (see README.md for descriptions)
+# HELLO_VERSION is used for UV Studio so cal dump works right
 
 if(ENABLE_FEAT_F4HWN)
     target_compile_definitions(App INTERFACE 
@@ -72,6 +73,8 @@ if(ENABLE_FEAT_F4HWN)
         "VERSION_STRING_1=\"${VERSION_STRING_1}\""
         "VERSION_STRING_2=\"${VERSION_STRING_2}\""
         "DISPLAY_VERSION_STRING_2=\"${DISPLAY_VERSION_STRING_2}\""
+        "BRASS_VERSION=\"${BRASS_VERSION}\""
+        "HELLO_VERSION_STRING=\"${HELLO_VERSION_STRING}\""
         "EDITION_STRING=\"${EDITION_STRING}\""
         ALERT_TOT=10
     )
@@ -214,6 +217,37 @@ enable_feature(ENABLE_FEAT_NR7Y_CPO
     app/cpo.c
     app/cpocall.c
     ui/cpo.c
+)
+# Code practice band noise: live receive audio under tones from the MCU DAC (requires CPO)
+if(ENABLE_FEAT_NR7Y_CPO_SYNTH AND NOT ENABLE_FEAT_NR7Y_CPO)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_CPO_SYNTH needs ENABLE_FEAT_NR7Y_CPO")
+endif()
+if(ENABLE_FEAT_NR7Y_CPO_SYNTH AND NOT ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_CPO_SYNTH needs ENABLE_FEAT_F4HWN_OVERLAY_APPS (it borrows the 4 KiB overlay workspace)")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_CPO_SYNTH
+    app/cwsynth.c
+    driver/dacaudio.c
+)
+# QSO drill: a station on the synthesizer works you through a QSO (requires CPO_SYNTH)
+if(ENABLE_FEAT_NR7Y_CPO_QSO AND NOT ENABLE_FEAT_NR7Y_CPO_SYNTH)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_CPO_QSO needs ENABLE_FEAT_NR7Y_CPO_SYNTH")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_CPO_QSO
+    app/cpoqso.c
+)
+# FMC: FM with the CW keyer on top, keying a tone over FM (requires CW)
+if(ENABLE_FEAT_NR7Y_FMC AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_FEAT_NR7Y_FMC requires ENABLE_FEAT_NR7Y_CW")
+endif()
+enable_feature(ENABLE_FEAT_NR7Y_FMC)
+# Sidetone calibration sweep in code practice (key 9), test builds only:
+# ./compile-firmware.sh CW -DENABLE_CW_SIDETONE_SWEEP=ON
+if(ENABLE_CW_SIDETONE_SWEEP AND NOT ENABLE_FEAT_NR7Y_CPO)
+    message(FATAL_ERROR "ENABLE_CW_SIDETONE_SWEEP requires ENABLE_FEAT_NR7Y_CPO")
+endif()
+enable_feature(ENABLE_CW_SIDETONE_SWEEP
+    app/cwsweep.c
 )
 # CW enunciation: menus and the display read out as sidetone CW (requires CW)
 if(ENABLE_FEAT_NR7Y_CW_ENUNCIATE AND NOT ENABLE_FEAT_NR7Y_CW)

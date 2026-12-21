@@ -616,6 +616,9 @@ def _nr7y_schema_from_image(img):
 NR7Y_FILTER_LIST = ["Wide", "Narrow"]
 NR7Y_MOD_USB = 2
 NR7Y_MOD_CW = 3
+# FMC (FM with the CW keyer on top) has no CHIRP mode of its own. It shows as FM
+# or NFM, and writing an FM-family name back keeps a stored FMC channel FMC.
+NR7Y_MOD_FMC = 4
 
 # modulation -> (wide mode name, narrow mode name)
 _NR7Y_MODE_NAME = {
@@ -623,6 +626,7 @@ _NR7Y_MODE_NAME = {
     1: ("AM", "NAM"),
     NR7Y_MOD_USB: ("USB", "USB"),
     NR7Y_MOD_CW: ("CW", "CW"),
+    NR7Y_MOD_FMC: ("FM", "NFM"),
 }
 
 # mode name -> (modulation, the filter bit the name fixes, or None where the
@@ -836,6 +840,15 @@ FM_BAND_LIST = [
 ]
 
 FM_TUNING_MODE_LIST = ["Frequency (VFO)", "Channel (MR)"]
+
+
+def fm_band_of(mem):
+    """The FM band the firmware runs on. A record never saved is erased flash,
+    whose band bits read as 3 (64-76 MHz); the firmware takes band 0 for it,
+    known by its 0xFFFF frequency, which a saved record never holds."""
+    if int(mem.fm_selected_frequency) == 0xFFFF:
+        return 0
+    return int(mem.fm_band) & 0x03
 
 # Widest range any band can reach, used when validating stored channels. A
 # channel is kept as long as *some* band could tune it: validating against only
@@ -1062,6 +1075,26 @@ _NR7Y_CW_HANG_10MS_MIN = 1
 _NR7Y_CW_HANG_10MS_MAX = 200
 _NR7Y_CW_HANG_10MS_DEFAULT = 30
 
+# FMC hang time in 10 ms units, mirrors FMC_HANG_10MS_* in App/settings.h
+_NR7Y_FMC_HANG_10MS_MIN = 1
+_NR7Y_FMC_HANG_10MS_MAX = 250
+_NR7Y_FMC_HANG_10MS_DEFAULT = 150
+
+# Code practice band noise level (shown 1-16), QSO drill difficulty and pile-up
+# size; mirror CW_PRACTICE_NOISE_LEVEL_*, CW_QSO_* and CW_QSO_PILE_* in
+# App/settings.h
+_NR7Y_CW_NOISE_LEVEL_MAX = 15
+_NR7Y_CW_NOISE_LEVEL_DEFAULT = 15
+_NR7Y_CW_QSO_DIFFICULTIES = ["Easy", "Medium", "Hard"]
+_NR7Y_CW_QSO_PILE_MAX = 4
+_NR7Y_CW_QSO_PILE_DEFAULT = 2
+
+# Practice callsigns' greatest length, 4-7, mirrors CW_CALL_LEN_* in App/settings.h.
+# 6 (the default) is no limit, and 7 adds portable calls.
+_NR7Y_CW_CALL_LEN_MIN = 4
+_NR7Y_CW_CALL_LEN_MAX = 7
+_NR7Y_CW_CALL_LEN_DEFAULT = 6
+
 # CW settings, one byte each from _NR7Y_CW_SETTINGS_ADDR: name -> (offset, min,
 # max, default), the same as s_cw_settings_limits in App/settings.c. A byte out
 # of range reads as the default.
@@ -1081,9 +1114,17 @@ _NR7Y_CW_FIELDS = {
     "farnsworth_auto": (10, 0, 1, 0),
     "roger_type":      (11, 0, len(_NR7Y_CW_ROGER_TYPES) - 1, 0),
     "display":         (12, 0, len(_NR7Y_CW_DISPLAY_OPTS) - 1, 0),
-    "enunciate":       (13, 0, 1, 0),
+    "usb_grounded":    (13, 0, 1, 0),   # CWgnd, hidden menu only
+    "fmc_hang_10ms":   (14, _NR7Y_FMC_HANG_10MS_MIN, _NR7Y_FMC_HANG_10MS_MAX,
+                        _NR7Y_FMC_HANG_10MS_DEFAULT),
+    "noise":           (15, 0, 1, 0),
+    "noise_level":     (16, 0, _NR7Y_CW_NOISE_LEVEL_MAX, _NR7Y_CW_NOISE_LEVEL_DEFAULT),
+    "qso_difficulty":  (17, 0, len(_NR7Y_CW_QSO_DIFFICULTIES) - 1, 0),
+    "qso_pile":        (18, 1, _NR7Y_CW_QSO_PILE_MAX, _NR7Y_CW_QSO_PILE_DEFAULT),
+    "call_len":        (19, _NR7Y_CW_CALL_LEN_MIN, _NR7Y_CW_CALL_LEN_MAX, _NR7Y_CW_CALL_LEN_DEFAULT),
+    "enunciate":       (20, 0, 1, 0),
 }
-_NR7Y_CW_SETTINGS_SIZE = 14
+_NR7Y_CW_SETTINGS_SIZE = 21
 
 
 def _nr7y_unpack_v1_cw_settings(old):
@@ -1363,12 +1404,13 @@ def _check_upload_target(serport, firmware):
     the module cannot assume the radio in front of it is the one the image came
     from - it has to ask, before the first write.
     """
-    # 1. Right firmware family? The handshake string is AUTHOR_STRING_2 plus
-    #    VERSION_STRING_2 from the firmware's version.c. Our tree sets
-    #    AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion sets it to
-    #    F4HWN. Locally built firmware reports a bare "Brass " because only the
-    #    release workflow injects a tag, so match on the prefix alone. NR7Y
-    #    passes here so a v1.x radio gets gate 2's "update the firmware" error.
+    # 1. Right firmware family? The handshake string is HELLO_VERSION_STRING
+    #    from the firmware's version.c: AUTHOR_STRING_2, '@', and the Fusion
+    #    base version host tools key on (e.g. "Brass @ v7.0.0"). Before that
+    #    split it was "Brass <tag>", or a bare "Brass " for local builds. Our
+    #    tree sets AUTHOR_STRING_2 to Brass (NR7Y before v2.0); armel's Fusion
+    #    sets it to F4HWN. Match on the prefix alone. NR7Y passes here so a
+    #    v1.x radio gets gate 2's "update the firmware" error.
     if not (firmware or "").startswith(("Brass", "NR7Y")):
         raise errors.RadioError(
             "This module only programs Brass CW firmware.\n"
@@ -1857,7 +1899,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
     def _eeprom_version_string(self):
         """Firmware version recorded in the image itself, or "" if absent.
 
-        The firmware stamps VERSION_STRING_2 into the EEPROM at boot (see
+        The firmware stamps BRASS_VERSION (VERSION_STRING_2 before the
+        hello/display split) into the EEPROM at boot (see
         SETTINGS_InitEEPROM in settings.c), so unlike FIRMWARE_VERSION - which
         is only set during a live download - this travels with a saved .img and
         can be read with no radio attached.
@@ -1876,6 +1919,26 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                 break
             out.append(ch)
         return ''.join(out).strip()
+
+    def _firmware_label(self):
+        """Human-readable firmware version, or "" when nothing is known.
+
+        The live UART hello reports the Fusion base for host tools ("Brass @
+        v7.0.0"); our own release is the 0xA160 stamp. Combine them as
+        "Brass v2.1 on F4HWN v7.0.0". Firmware from before the split reports
+        "Brass v2.0" in the hello, which is shown as is.
+        """
+        live = self.FIRMWARE_VERSION or ""
+        img = self._eeprom_version_string()
+        if live:
+            if "@" in live and img:
+                author, _, fusion = live.partition("@")
+                return "%s %s on F4HWN %s" % (author.strip(), img,
+                                              fusion.strip())
+            return live
+        if img:
+            return "%s (recorded in this image, not read live)" % img
+        return ""
 
     # ---------------------------------------------------------------- mode bits
 
@@ -1901,6 +1964,10 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         stored = None
         if int(_mem_chan.freq) not in (0, 0xFFFFFFFF):
             stored = (int(_mem_chan.modulation), int(_mem_chan.bandwidth))
+
+        # FMC reads as FM; an FM name written back leaves it FMC
+        if mod == 0 and stored is not None and stored[0] == NR7Y_MOD_FMC:
+            mod = NR7Y_MOD_FMC
 
         _mem_chan.modulation = mod
         _mem_chan.bandwidth = _nr7y_resolve_filter(mod, name_bit, column_bit,
@@ -2429,7 +2496,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                     0, min(int(element.value) - 1, FM_CHANNELS_MAX - 1))
 
             elif elname == "fm_selected_frequency":
-                band_lo, band_hi = FM_BAND_LIMITS[int(_mem.fm_band) & 0x03]
+                band_lo, band_hi = FM_BAND_LIMITS[fm_band_of(_mem)]
                 try:
                     val2 = int(round(float(str(element.value).strip()) * 10))
                 except Exception:
@@ -2582,21 +2649,12 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         _mem = self._memobj
 
 # add menu firmware with version and option display if version 3.0 and up
-        ValFirm = "Firmware : " + self.FIRMWARE_VERSION 
-        Compair1 = "F4HWN v5.0"  
-
-        if self.FIRMWARE_VERSION == "":
-            # No live radio, but the image carries the version the firmware
-            # stamped into EEPROM, so report that rather than nothing.
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                ValFirm = "Firmware : " + _img_version + " (from image)"
-            else:
-                ValFirm = "Firmware : Only when read from the radio "
-      
+        # Live: hello + 0xA160 stamp. No radio: the stamp the image carries.
+        _fw_label = self._firmware_label()
+        if _fw_label:
+            ValFirm = "Firmware : " + _fw_label
         else:
-            FIRMWARE_VERSION_RADIO = self.FIRMWARE_VERSION
-            ValFirm = ValFirm + " Fusion Edition"
+            ValFirm = "Firmware : Only when read from the radio "
   
         radio_firmware = RadioSettingGroup("radio_firmwarebasic", ValFirm)
 # add link for mise a jour information
@@ -3366,7 +3424,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         # int() matters: list_def hands back the bitwise object untouched when
         # the value is already in range, and that is not hashable.
-        tmpfmband = int(list_def(int(_mem.fm_band), FM_BAND_LIST, 0))
+        tmpfmband = int(list_def(fm_band_of(_mem), FM_BAND_LIST, 0))
         band_lo, band_hi = FM_BAND_LIMITS[tmpfmband]
         val = RadioSettingValueList(FM_BAND_LIST, FM_BAND_LIST[tmpfmband])
         rs = RadioSetting("fm_band", "Band", val)
@@ -3450,15 +3508,9 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         # ----------------- Driver Info
 
-        if self.FIRMWARE_VERSION == "":
-            _img_version = self._eeprom_version_string()
-            if _img_version:
-                firmware = "%s  (recorded in this image, not read live)" % _img_version
-            else:
-                firmware = "To get the firmware version please download " \
-                           "the image from the radio first"
-        else:
-            firmware = self.FIRMWARE_VERSION
+        firmware = self._firmware_label() or \
+            "To get the firmware version please download " \
+            "the image from the radio first"
 
         append_label(roinfo,
                      "=" * 6 + " Firmware F4HWN " + "=" * 300, "=" * 300)
@@ -4465,6 +4517,19 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
         except Exception as e:
             LOG.error("CW hang time: %s", e)
 
+        # FMC hang time
+        try:
+            hang = self._cw_get("fmc_hang_10ms") * 10
+            rs_hang = RadioSetting("fmc_hang_ms", "FMC Hang Time (ms) (FMChng)",
+                                   RadioSettingValueInteger(_NR7Y_FMC_HANG_10MS_MIN * 10,
+                                                            _NR7Y_FMC_HANG_10MS_MAX * 10,
+                                                            hang, 10))
+            rs_hang.set_doc("FMC (keyed tone over FM): how long TX stays up after "
+                            "the last element (10-2500 ms in 10 ms steps, default 1500)")
+            cw.append(rs_hang)
+        except Exception as e:
+            LOG.error("FMC hang time: %s", e)
+
         # CW decode display duration
         try:
             disp = self._cw_get("display")
@@ -4525,7 +4590,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
             rs_fw.set_doc("Effective speed of the copy practice drills: characters "
                           "play at the keyer speed with the gaps between them "
                           "stretched to this speed (Farnsworth). Off, or at or above "
-                          "the keyer speed, keeps normal spacing.")
+                          "the keyer speed, keeps normal spacing. Spacng in the "
+                          "practice menu.")
             cw.append(rs_fw)
         except Exception as e:
             LOG.error("CW Farnsworth speed: %s", e)
@@ -4537,7 +4603,7 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                                                        auto_opts[self._cw_get("farnsworth_auto")]))
             rs_fa.set_doc("Narrow the copy practice spacing a step after 5 calls in a "
                           "row copied on the first listen, and widen it a step when a "
-                          "call has to be revealed.")
+                          "call has to be revealed. AutoSp in the practice menu.")
             cw.append(rs_fa)
         except Exception as e:
             LOG.error("CW Farnsworth auto: %s", e)
@@ -4559,6 +4625,68 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
             cw.append(rs_en)
         except Exception as e:
             LOG.error("CW enunciation: %s", e)
+
+        # Code practice band noise
+        try:
+            noise_opts = ["OFF", "ON"]
+            rs_pn = RadioSetting("cw_practice_noise", "Code Practice Band Noise",
+                                 RadioSettingValueList(noise_opts,
+                                                       noise_opts[self._cw_get("noise")]))
+            rs_pn.set_doc("Play live receive audio from the VFO's frequency under the "
+                          "code practice sidetone and drills, as band noise. Tune a "
+                          "quiet frequency first. Noise in the practice menu.")
+            cw.append(rs_pn)
+        except Exception as e:
+            LOG.error("CW practice noise: %s", e)
+
+        try:
+            rs_pl = RadioSetting("cw_practice_noise_level", "Code Practice Noise Level",
+                                 RadioSettingValueInteger(
+                                     1, _NR7Y_CW_NOISE_LEVEL_MAX + 1,
+                                     self._cw_get("noise_level") + 1))
+            rs_pl.set_doc("How loud the band noise plays, 1-16, about 2 dB a step "
+                          "(NLevel in the practice menu)")
+            cw.append(rs_pl)
+        except Exception as e:
+            LOG.error("CW practice noise level: %s", e)
+
+        try:
+            rs_qd = RadioSetting("cw_qso_difficulty", "QSO Drill Difficulty",
+                                 RadioSettingValueList(
+                                     _NR7Y_CW_QSO_DIFFICULTIES,
+                                     _NR7Y_CW_QSO_DIFFICULTIES[self._cw_get("qso_difficulty")]))
+            rs_qd.set_doc("How the QSO drill's stations come on: Easy is strong, at "
+                          "your speed, on a paddle; Medium and Hard bring other "
+                          "speeds, weak and fading signals, bugs and straight keys, "
+                          "chirp, and impatient tail-enders (Diffic in the practice "
+                          "menu)")
+            cw.append(rs_qd)
+        except Exception as e:
+            LOG.error("CW QSO difficulty: %s", e)
+
+        try:
+            rs_qp = RadioSetting("cw_qso_pile", "QSO Drill Pile-up",
+                                 RadioSettingValueInteger(1, _NR7Y_CW_QSO_PILE_MAX,
+                                                          self._cw_get("qso_pile")))
+            rs_qp.set_doc("The most stations that call you at once in the QSO drill, "
+                          "1-4; how many come depends on how active you are (Pileup "
+                          "in the practice menu)")
+            cw.append(rs_qp)
+        except Exception as e:
+            LOG.error("CW QSO pile-up: %s", e)
+
+        try:
+            rs_cl = RadioSetting("cw_call_len", "Practice Callsign Length",
+                                 RadioSettingValueInteger(_NR7Y_CW_CALL_LEN_MIN,
+                                                          _NR7Y_CW_CALL_LEN_MAX,
+                                                          self._cw_get("call_len")))
+            rs_cl.set_doc("The longest callsign the send, copy and QSO drills use, "
+                          "4-7. They run 4-6 characters, so 6 is no limit; 7 adds "
+                          "portable calls such as K7ABC/P and W1AB/7 (CallLn in the "
+                          "practice menu)")
+            cw.append(rs_cl)
+        except Exception as e:
+            LOG.error("CW practice call length: %s", e)
 
         # CW Macros (4 messages)
         macros = RadioSettingGroup("cw_macros", "CW Macros")
@@ -4665,6 +4793,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                              _NR7Y_CW_ROGER_TYPES.index(str(element.value)))
             elif name == "cw_hang_ms":
                 self._cw_set("hang_10ms", int(element.value) // 10)
+            elif name == "fmc_hang_ms":
+                self._cw_set("fmc_hang_10ms", int(element.value) // 10)
             elif name == "cw_display":
                 self._cw_set("display",
                              _NR7Y_CW_DISPLAY_OPTS.index(str(element.value)))
@@ -4676,6 +4806,17 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                 self._cw_set("farnsworth_auto", ["OFF", "ON"].index(str(element.value)))
             elif name == "cw_enunciate":
                 self._cw_set("enunciate", ["OFF", "ON"].index(str(element.value)))
+            elif name == "cw_practice_noise":
+                self._cw_set("noise", ["OFF", "ON"].index(str(element.value)))
+            elif name == "cw_practice_noise_level":
+                self._cw_set("noise_level", int(element.value) - 1)
+            elif name == "cw_qso_difficulty":
+                self._cw_set("qso_difficulty",
+                             _NR7Y_CW_QSO_DIFFICULTIES.index(str(element.value)))
+            elif name == "cw_qso_pile":
+                self._cw_set("qso_pile", element.value)
+            elif name == "cw_call_len":
+                self._cw_set("call_len", element.value)
             elif name.startswith("cw_msg"):
                 # "cw_msg1" → idx 1 … "cw_msg4" → idx 4
                 self._set_cw_msg(int(name[6:]), str(element.value))

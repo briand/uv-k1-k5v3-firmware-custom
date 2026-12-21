@@ -360,6 +360,9 @@ void PY25Q16_ReadBufferSafe(uint32_t Address, void *pBuffer, uint32_t Size)
 
 void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, bool Append)
 {
+    if (PY25Q16_CacheLent())
+        return;
+
     Address = BankMap(Address);   /* map once; internal reads use *Raw below */
 
 #ifdef DEBUG
@@ -449,6 +452,9 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
 
 void PY25Q16_SectorErase(uint32_t Address)
 {
+    if (PY25Q16_CacheLent())
+        return;
+
     Address = BankMap(Address);
     Address -= (Address % SECTOR_SIZE);
     SectorErase(Address, CMD_ERASE);
@@ -464,6 +470,27 @@ void PY25Q16_InvalidateCache(void)
      * re-reads its sector from flash instead of trusting SectorCache. */
     SectorCacheAddr = 0x1000000;
 }
+
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+static bool CacheLent;
+
+void PY25Q16_LendCache(bool Lent)
+{
+    /* The borrower reaches it by names of its own that the linker script lays over
+     * it, so the compiler can't tell the two apart: the barriers keep the borrower's
+     * accesses on their side. */
+    __COMPILER_BARRIER();
+    CacheLent = Lent;
+    PY25Q16_InvalidateCache();   /* it holds no sector, before or after */
+    memset(SectorCache, 0, SECTOR_SIZE);
+    __COMPILER_BARRIER();
+}
+
+bool PY25Q16_CacheLent(void)
+{
+    return CacheLent;
+}
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 /* Expose the 4 KiB sector cache as the overlay-app workspace. It lives in

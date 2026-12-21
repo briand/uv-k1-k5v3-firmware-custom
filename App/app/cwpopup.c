@@ -26,8 +26,6 @@
 #include "settings.h"
 #include "ui/ui.h"
 
-#define CW_POPUP_SHOW_10MS     200  // 2 s after the last key press
-
 static CW_PopupKind_t s_kind;
 static uint16_t       s_10ms;           // idle time left, counted on the 10 ms tick so it's exact
 static uint8_t        s_pending;        // keyer mode or key input index shown, applied only on MENU
@@ -51,25 +49,26 @@ static void ApplyKeyerMode(void)
 
 static void ApplyKeyInput(void)
 {
-	if (s_pending == gEeprom.CW_KEY_INPUT_MENU)
+	// against the saved choice, so picking the running input after a boot-time
+	// handkey fallback still saves it
+	if (s_pending == gEeprom.CW_KEY_INPUT_MENU && s_pending == gCW_KeyInputMenuSaved)
 		return;
 
 	const uint8_t mode = CW_KEY_INPUT_menu_to_bitmap[s_pending];
 
-	gFlagReconfigureVfos = true;
-	gRequestSaveSettings = true;
-
-	if (CW_CheckKeyerInputs(mode)) {
-		gEeprom.CW_KEY_INPUT      = mode;
-		gEeprom.CW_KEY_INPUT_MENU = s_pending;
+	const CW_KeyCheck_t check = CW_CheckKeyerInputs(mode);
+	if (check != CW_KEYCHECK_OK) {
+		// same as the menu: drop the change, keep the current input; the popup
+		// names the input that failed
+		CW_Popup_Show(check == CW_KEYCHECK_USB_HOST ? CW_POPUP_USB_HOST : CW_POPUP_KEY_STUCK);
 		return;
 	}
 
-	// same fallback as the menu: a stuck key leaves the radio on the PTT handkey
-	gEeprom.CW_KEY_INPUT      = CW_KEY_INPUT_HANDKEY;
-	gEeprom.CW_KEY_INPUT_MENU = 0;
-	s_pending = 0;
-	CW_Popup_Show(CW_POPUP_KEY_STUCK);
+	gEeprom.CW_KEY_INPUT      = mode;
+	gEeprom.CW_KEY_INPUT_MENU = s_pending;
+	gCW_KeyInputMenuSaved     = s_pending;
+	gFlagReconfigureVfos = true;
+	gRequestSaveSettings = true;
 }
 
 // A new speed is already live, so it's kept (and saved) however the popup closes. A
@@ -94,7 +93,7 @@ static void Close(bool confirm)
 	if (kind == CW_POPUP_KEYER_MODE)
 		ApplyKeyerMode();
 	else if (kind == CW_POPUP_KEY_INPUT)
-		ApplyKeyInput();  // may reopen as CW_POPUP_KEY_STUCK
+		ApplyKeyInput();  // may reopen as CW_POPUP_KEY_STUCK or CW_POPUP_USB_HOST
 }
 
 // Also restarts the idle time of the popup already showing
@@ -166,8 +165,7 @@ static void StepPending(int8_t direction)
 	s_pending = (uint8_t)((s_pending + count + direction) % count);
 }
 
-// Up/down as +1/-1, flipped like the menu and dial when SetNav is off
-static int8_t KeyDirection(KEY_Code_t Key)
+int8_t CW_Popup_KeyDirection(KEY_Code_t Key)
 {
 	const int8_t direction = (Key == KEY_UP) ? 1 : -1;
 
@@ -218,9 +216,9 @@ bool CW_Popup_ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 	if ((s_kind == CW_POPUP_SPEED || IsPending(s_kind)) && (Key == KEY_UP || Key == KEY_DOWN)) {
 		if (bKeyPressed) {  // first press and every auto-repeat while held
 			if (s_kind == CW_POPUP_SPEED)
-				StepSpeed(KeyDirection(Key));
+				StepSpeed(CW_Popup_KeyDirection(Key));
 			else
-				StepPending(KeyDirection(Key));
+				StepPending(CW_Popup_KeyDirection(Key));
 			CW_Popup_Show(s_kind);
 		}
 		return true;

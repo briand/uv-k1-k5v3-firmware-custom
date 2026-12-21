@@ -213,6 +213,28 @@ for schema, label in ((2, "v1.4 image"), (0xFF, "pre-v1.4 image")):
 r = load(img)   # the v2.0 image from the top, channel 7 is CW wide
 check(bit(r, 7) == 0, "v2.0 image: CW wide left alone")
 
+# --- FMC: shows as FM/NFM, and stays FMC unless the mode changes ------------
+FMC = 4
+img = v2_image()
+chan(img, 0, FMC, 0)
+chan(img, 1, FMC, 1)
+r = load(img)
+
+
+def mod(radio, n):
+    return int(radio._memobj.channel[n - 1].modulation)
+
+
+check(shown(r, 1) == ("FM", "Wide") and shown(r, 2) == ("NFM", "Narrow"),
+      "FMC reads as FM / NFM")
+check(mod(r, 1) == FMC and mod(r, 2) == FMC, "FMC: reading leaves it FMC")
+edit(r, 1)
+check(mod(r, 1) == FMC and bit(r, 1) == 0, "FMC: saving without a change keeps FMC wide")
+edit(r, 1, mode="NFM")
+check(mod(r, 1) == FMC and bit(r, 1) == 1, "FMC: mode to NFM stays FMC, narrow")
+edit(r, 2, mode="AM")
+check(mod(r, 2) == AM, "FMC: mode to AM gives AM")
+
 print()
 print("FAIL (%d)" % len(failures) if failures else "PASS")
 sys.exit(1 if failures else 0)

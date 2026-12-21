@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pyserial>=3.5"]
+# ///
+
 # Copyright (c) 2025 muzkr
 #
 #   https://github.com/muzkr
@@ -18,10 +23,17 @@
 
 import argparse
 import signal
+import sys
+from datetime import datetime
 from time import sleep
 import os
 
 import _fwcodec as fc
+import _package as pk
+
+_DEFAULT_FW = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "../../build/CW/brass.cw.bin"
+)
 
 
 def load_image(file: str) -> bytes:
@@ -107,40 +119,79 @@ def main_restore(args, ser):
         sleep(0)
 
 
-def main_flash(args, ser):
+def wait_for_bootloader() -> str:
 
+    import _ports
+
+    hint_shown = False
+    while True:
+        ports = _ports.find(_ports.PID_BOOTLOADER)
+        if len(ports) > 1:
+            sys.exit("Several radios in DFU mode, choose one with --port: {}".format(ports))
+        if ports:
+            return ports[0]
+        if not hint_shown:
+            if not _ports.can_identify():
+                print("No USB serial port identified so far. If the radio is connected,")
+                print("run this with 'uv run' (pyserial 3.5 or later), or give --port.")
+            print("Connect the radio over USB-C and hold PTT while switching it on..")
+            hint_shown = True
+        sleep(0.3)
+
+
+def main_flash(args):
+
+    import serial
+    import _assets as aa
     import _prog as pp
 
     bl_ver: str = args.bl_ver
-    fw_file: str = args.file
-
-    try:
-        fw_image = load_image(fw_file)
-        if 0 == len(fw_image):
-            print("Invalid firmware image: {}: empty file".format(fw_file))
-            return
-    except Exception as e:
-        print("Cannot load firmware image '{}': {}".format(fw_file, e))
-        return
+    fw_file: str = os.path.relpath(args.file)
 
     if len(bl_ver) > 4:
-        print("Invalid bootloader version '{}': more than 4 characters".format(bl_ver))
-        return
+        sys.exit(
+            "Invalid bootloader version '{}': more than 4 characters".format(bl_ver)
+        )
 
-    print("Firmware image loaded: {}, size = {}".format(fw_file, len(fw_image)))
+    try:
+        fw_image, pack = pk.split(load_image(fw_file))
+        if 0 == len(fw_image):
+            raise ValueError("empty file")
+        built = datetime.fromtimestamp(os.path.getmtime(fw_file))
+    except Exception as e:
+        sys.exit("Cannot load firmware image '{}': {}".format(fw_file, e))
 
-    quit_flag = False
+    print("Firmware: {}, written {:%Y-%m-%d %H:%M:%S}".format(fw_file, built))
+    if pack:
+        print("Image {} bytes, assets {} bytes".format(len(fw_image), len(pack)))
+    else:
+        print("Image {} bytes".format(len(fw_image)))
+        print("!!! WARNING: no assets in this file. A firmware that needs them")
+        print("    will show a blank screen. Use the full .bin, not .image.bin")
 
-    def quit_handler(sig, frame):
-        nonlocal quit_flag
-        quit_flag = True
+    port: str = args.port or wait_for_bootloader()
+    print("Port: {}".format(port))
 
-    signal.signal(signal.SIGINT, quit_handler)
+    try:
+        with serial.Serial(
+            port, baudrate=38400, timeout=0.0001, write_timeout=None
+        ) as ser:
+            prog = pp.Programmer(ser, fw_image, bl_ver)
+            while prog.loop():
+                sleep(0)
+        if pack:
+            aa.write_assets(port, pack)
+    except (pp.ProgError, serial.SerialException, OSError) as e:
+        sys.exit(
+            "Flashing failed: {}\nRestart the radio in DFU mode and try again".format(e)
+        )
+    except aa.AssetError as e:
+        sys.exit(
+            "The firmware is flashed but its assets are not: {}\n"
+            "Restart the radio in DFU mode and flash again".format(e)
+        )
 
-    prog = pp.Programmer(ser, fw_image, bl_ver)
-
-    while (not quit_flag) and prog.loop():
-        sleep(0)
+    print("Done")
 
 
 def get_raw_output_path(file: str) -> str:
@@ -197,7 +248,7 @@ def main():
 
     # Usage:
     # serialtool.py --port <port> subcmd ..
-    # serialtool.py .. flash [--bl-ver <ver>] <file>
+    # serialtool.py flash [--port <port>] [--bl-ver <ver>] [file]
     # serialtool.py .. dump {--config | --calib [| --all]} file
     # serialtool.py .. restore {--config | --calib [| --all]} file
     # serialtool.py decode <packed.bin> [raw.bin]
@@ -209,17 +260,25 @@ def main():
     # )
     sp = ap.add_subparsers(required=True, dest="subcommand")
 
-    ap_flash = sp.add_parser("flash", help="flash firmware")
+    ap_flash = sp.add_parser("flash", help="flash firmware, then write its assets")
     ap_flash.add_argument(
-        "--port", "-p", help="serial port, eg., '/dev/ttyUSB0'", required=True
+        "--port",
+        "-p",
+        help="serial port, eg., '/dev/ttyUSB0'. Default: the radio in DFU mode on USB-C",
+        required=False,
     )
     ap_flash.add_argument(
         "--bl-ver",
-        help="bootloader version, eg. '1.01'. Max 4 characters. Default '?'",
+        help="bootloader version, eg. '1.01'. Max 4 characters. Default '*' (any)",
         required=False,
-        default="?",
+        default="*",
     )
-    ap_flash.add_argument("file", help="firmware image file")
+    ap_flash.add_argument(
+        "file",
+        nargs="?",
+        default=_DEFAULT_FW,
+        help="firmware file, with or without assets. Default: build/CW/brass.cw.bin",
+    )
 
     ap_dump = sp.add_parser("dump", help="dump configuration or calibration data")
     ap_dump.add_argument(
@@ -273,6 +332,10 @@ def main():
         main_decode(args)
         return
 
+    if "flash" == sub_name:
+        main_flash(args)
+        return
+
     port: str = args.port
 
     try:
@@ -284,8 +347,6 @@ def main():
         return
 
     match sub_name:
-        case "flash":
-            main_flash(args, ser)
         case "dump":
             main_dump(args, ser)
         case "restore":
@@ -296,4 +357,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nInterrupted")

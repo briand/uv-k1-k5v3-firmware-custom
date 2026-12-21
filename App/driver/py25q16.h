@@ -63,6 +63,19 @@ void PY25Q16_WriteBufferPhysical(uint32_t Address, const void *pBuffer, uint32_t
  * is also called before multiboot reuses the cache storage as a RAM overlay. */
 void PY25Q16_InvalidateCache(void);
 
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+/* Lends the sector cache out as working memory (true), zeroed, and takes it back
+ * (false). Whatever a borrower keeps there goes in .cpo_workspace in the linker script.
+ * Unlike an overlay app, the borrower runs alongside the main loop, so while it is
+ * lent PY25Q16_WriteBuffer and PY25Q16_SectorErase do nothing: a write that slips
+ * through is lost, rather than the flash or the borrower's state corrupted. Reads
+ * don't use the cache and work as ever. */
+void PY25Q16_LendCache(bool Lent);
+bool PY25Q16_CacheLent(void);
+#else
+static inline bool PY25Q16_CacheLent(void) { return false; }
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 /* The 4 KiB sector cache, reused as the overlay-app execution workspace. */
 uint8_t *PY25Q16_OverlayBuffer(void);

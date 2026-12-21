@@ -22,7 +22,8 @@
 
 void UI_DisplayReleaseKeys(void);
 #ifdef ENABLE_CW_MODULATOR
-void UI_DisplayReleasePaddle(void);
+// usb_host: the USB port mode was refused because a host has the port, not a stuck key
+void UI_DisplayReleasePaddle(bool usb_host);
 #endif
 void UI_DisplayWelcome(void);
 

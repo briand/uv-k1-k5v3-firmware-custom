@@ -944,25 +944,6 @@ static void DrawCWPopupKeyInput(uint8_t index)
 		UI_PrintStringSmallNormal(last + 1, 9, 118, 4);
 }
 
-// Arrowhead 4 px deep and 7 px across with its tip at (x, y), pointing along (dx, dy)
-static void DrawCWPopupArrow(uint8_t x, uint8_t y, int8_t dx, int8_t dy)
-{
-	for (int8_t depth = 0; depth < 4; depth++)
-		for (int8_t side = -depth; side <= depth; side++)
-			UI_DrawPixelBuffer(gFrameBuffer, x - depth * dx + side * dy, y - depth * dy + side * dx, true);
-}
-
-// Lift the popup's title row (line 2, inside the box) n pixels into line 1, under the
-// box's top border at row 9, to open a gap above the value
-static void RaiseCWPopupTitle(uint8_t n)
-{
-	for (uint8_t x = 9; x < 119; x++) {
-		const uint16_t column = (uint16_t)gFrameBuffer[2][x] << (8 - n);
-		gFrameBuffer[1][x] |= column & 0xFF;
-		gFrameBuffer[2][x]  = column >> 8;
-	}
-}
-
 // Boxed popup over the middle of the main screen for the CW setting a key action opened.
 // Covers lines 1-5 between x=7 and x=120, clear of the RX blink marker at x=0-6.
 static void DrawCWPopup(void)
@@ -994,27 +975,17 @@ static void DrawCWPopup(void)
 			break;
 		case CW_POPUP_KEY_INPUT:
 		case CW_POPUP_KEY_STUCK:
-			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK" : "KEY INPUT";
+		case CW_POPUP_USB_HOST:
+			title = (kind == CW_POPUP_KEY_STUCK) ? "KEY STUCK"
+			      : (kind == CW_POPUP_USB_HOST)  ? "USB CONNECTED" : "KEY INPUT";
 			text  = NULL;
 			break;
 		default:
 			return;
 	}
 
-	for (uint8_t line = 1; line <= 5; line++)
-		memset(gFrameBuffer[line] + 7, 0, 114);
-
-	UI_DrawRectangleBuffer(gFrameBuffer, 8, 9, 119, 46, true);
-	UI_PrintStringSmallBold(title, 9, 118, 2);
-
-	// A keyer mode or key input change only happens on MENU, so the title carries an M
-	// and the confirm mark at the left end, over the MENU key on both radios
-	if (kind == CW_POPUP_KEYER_MODE || kind == CW_POPUP_KEY_INPUT) {
-		UI_PrintStringSmallNormal("M", 11, 0, 2);  // drawn at x 12-17
-		memcpy(gFrameBuffer[2] + 20, BITMAP_Confirm, sizeof(BITMAP_Confirm));
-	}
-
-	RaiseCWPopupTitle(3);
+	// A keyer mode or key input change only happens on MENU
+	UI_DrawCWPopupBox(title, kind == CW_POPUP_KEYER_MODE || kind == CW_POPUP_KEY_INPUT);
 
 	if (text)
 		UI_PrintString(text, 9, 118, 3, 8);
@@ -1025,16 +996,8 @@ static void DrawCWPopup(void)
 	// that steps, low in the box and clear of the border at row 46. With UP/DOWN the up
 	// arrow (KEY_UP) steps up (faster, or the next mode or key input) and the down arrow
 	// sits under it; with the UV-K1's LEFT/RIGHT the left key steps down.
-	if (kind == CW_POPUP_KEYER_MODE || kind == CW_POPUP_SPEED || kind == CW_POPUP_KEY_INPUT) {
-		if (gEeprom.SET_NAV) {
-			DrawCWPopupArrow(17, 34, 0, -1);  // rows 34-37
-			DrawCWPopupArrow(17, 44, 0, 1);   // rows 41-44
-		}
-		else {
-			DrawCWPopupArrow(15,  41, -1, 0);  // rows 38-44
-			DrawCWPopupArrow(112, 41, 1, 0);
-		}
-	}
+	if (kind == CW_POPUP_KEYER_MODE || kind == CW_POPUP_SPEED || kind == CW_POPUP_KEY_INPUT)
+		UI_DrawCWPopupArrows();
 }
 
 // Full-panel modal while RIT/XIT adjust mode is open. It covers the S-meter, so the
@@ -2355,7 +2318,11 @@ void UI_DisplayMain(void)
 #endif
         const ModulationMode_t mod = vfoInfo->Modulation;
         switch (mod){
-            case MODULATION_FM: {
+            case MODULATION_FM:
+#ifdef ENABLE_FEAT_NR7Y_FMC
+            case MODULATION_FMC:  // FM underneath: same CT/DC sub-audio marker
+#endif
+            {
                 const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
                 const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_F4HWN
@@ -2366,6 +2333,14 @@ void UI_DisplayMain(void)
                 if (code_type < ARRAY_SIZE(code_list))
                     s = code_list[code_type];
 #ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_FEAT_NR7Y_FMC
+                // "FMCW" where it fits: the smallest font has room before the power
+                // level, the classic layout's small font only for "FMC" before the
+                // CT/DC marker at x 22. Shown while transmitting too, unlike "FM".
+                if (mod == MODULATION_FMC)
+                    t = gSetting_set_gui ? gModulationStr[mod] : "FMCW";
+                else
+#endif
                 if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                     t = gModulationStr[mod];
 #endif
@@ -2713,7 +2688,7 @@ void UI_DisplayMain(void)
 #ifdef ENABLE_AUDIO_BAR
         if (gSetting_mic_bar && gCurrentFunction == FUNCTION_TRANSMIT 
 #ifdef ENABLE_CW_MODULATOR
-			&& gCurrentVfo->Modulation != MODULATION_CW
+			&& gCurrentVfo->Modulation != MODULATION_CW && !CW_FmcKeyed()  // not keyed FMC either
 #endif
 		) {	
             center_line = CENTER_LINE_AUDIO_BAR;
@@ -2723,7 +2698,7 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_CW_MODULATOR
-		if (gCurrentFunction == FUNCTION_TRANSMIT && gCurrentVfo->Modulation == MODULATION_CW && gCW_TX_Display[0] != 0)
+		if (gCurrentFunction == FUNCTION_TRANSMIT && (gCurrentVfo->Modulation == MODULATION_CW || CW_FmcKeyed()) && gCW_TX_Display[0] != 0)
 		{	// show CW characters being transmitted
 			center_line = CENTER_LINE_CW_DECODE;
                         DrawCWDecodeBar();

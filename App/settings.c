@@ -79,8 +79,17 @@ static const CW_SettingLimits_t s_cw_settings_limits[CW_SETTINGS_SIZE] = {
     { 0, 1, 0 },                                                         // CW_FARNSWORTH_AUTO
     { 0, CW_ROGER_TYPE_COUNT - 1, CW_ROGER_TYPE_NORMAL },                // CW_ROGER_TYPE
     { 0, CW_DISPLAY_COUNT - 1, CW_DISPLAY_1S },                          // CW_DISPLAY_DURATION
+    { 0, 1, 0 },                                                         // CW_USB_GROUNDED
+    { FMC_HANG_10MS_MIN, FMC_HANG_10MS_MAX, FMC_HANG_10MS_DEFAULT },     // FMC_HANG_10MS
+    { 0, 1, 0 },                                                         // CW_PRACTICE_NOISE
+    { 0, CW_PRACTICE_NOISE_LEVEL_MAX, CW_PRACTICE_NOISE_LEVEL_DEFAULT }, // CW_PRACTICE_NOISE_LEVEL
+    { 0, CW_QSO_DIFFICULTIES - 1, CW_QSO_EASY },                         // CW_QSO_DIFFICULTY
+    { 1, CW_QSO_PILE_MAX, CW_QSO_PILE_DEFAULT },                         // CW_QSO_PILE
+    { CW_CALL_LEN_MIN, CW_CALL_LEN_MAX, CW_CALL_LEN_DEFAULT },           // CW_CALL_LEN
     { 0, 1, 0 },                                                         // CW_ENUNCIATE
 };
+
+uint8_t gCW_KeyInputMenuSaved;
 
 _Static_assert(offsetof(EEPROM_Config_t, CW_ENUNCIATE) - offsetof(EEPROM_Config_t, CW_SETTINGS)
                == CW_SETTINGS_SIZE - 1, "CW settings fields don't match CW_SETTINGS_SIZE");
@@ -176,24 +185,26 @@ void SETTINGS_InitEEPROM(void)
 
     //
     // Version check
-    // Read stored version from EEPROM and compare with VERSION_STRING_2
+    // Read stored version from EEPROM and compare with BRASS_VERSION (our release, not
+    // the Fusion version: a Brass-only release or a Fusion<->Brass swap must
+    // still count as a firmware change)
     // 
     {
         char storedVersion[16] = {0};
         PY25Q16_ReadBuffer(0x00A160, storedVersion, sizeof(storedVersion));
 
         // Compare with current version
-        if (strncmp(storedVersion, VERSION_STRING_2, sizeof(storedVersion)) != 0)
+        if (strncmp(storedVersion, BRASS_VERSION, sizeof(storedVersion)) != 0)
         {
             // Different version: new install or firmware update
 
             // 1. Write new version to EEPROM
             // Use sizeof(newVersion) - 1 to always leave room for null terminator.
-            // VERSION_STRING_2 > 15 chars can corrupt the flash sector (the write
+            // BRASS_VERSION > 15 chars can corrupt the flash sector (the write
             // programs the full 4K sector and an unterminated string leaves garbage
             // in adjacent bytes that aliases onto other settings on re-read).
             char newVersion[16] = {0};
-            strncpy(newVersion, VERSION_STRING_2, sizeof(newVersion) - 1);
+            strncpy(newVersion, BRASS_VERSION, sizeof(newVersion) - 1);
             PY25Q16_WriteBuffer(0x00A160, newVersion, sizeof(newVersion), false);
 
             // 2. Reset sensitive parameters (MENU_LOCK, etc.)
@@ -538,6 +549,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 	if (gEeprom.CW_FARNSWORTH_WPM < CW_FARNSWORTH_WPM_MIN)
 		gEeprom.CW_FARNSWORTH_WPM = 0;
 	gEeprom.CW_KEY_INPUT = CW_KEY_INPUT_menu_to_bitmap[gEeprom.CW_KEY_INPUT_MENU];
+	gCW_KeyInputMenuSaved = gEeprom.CW_KEY_INPUT_MENU;
 #endif
 
     // 0F40..0F47
@@ -1088,7 +1100,7 @@ void SETTINGS_SaveVfoIndices(void)
 
 void SETTINGS_SaveVfoIndicesFlush(void)
 {
-    if (gScheduleVfoSave) {
+    if (gScheduleVfoSave && !PY25Q16_CacheLent()) {   // kept for when the cache is back
         gScheduleVfoSave = false;
         
         if (gVfoStateChanged) {
@@ -1306,7 +1318,14 @@ void SETTINGS_SaveSettings(void)
     PY25Q16_WriteBuffer(0x00A130, SecBuf, 0x08, false);
 
 #ifdef ENABLE_CW_MODULATOR
-    PY25Q16_WriteBuffer(CW_SETTINGS_ADDR, gEeprom.CW_SETTINGS, CW_SETTINGS_SIZE, false);
+    {
+        // the key input the user chose, not a boot-time handkey fallback
+        uint8_t cw[CW_SETTINGS_SIZE];
+        memcpy(cw, gEeprom.CW_SETTINGS, sizeof(cw));
+        cw[offsetof(EEPROM_Config_t, CW_KEY_INPUT_MENU) - offsetof(EEPROM_Config_t, CW_SETTINGS)] =
+            gCW_KeyInputMenuSaved;
+        PY25Q16_WriteBuffer(CW_SETTINGS_ADDR, cw, sizeof(cw), false);
+    }
 #endif
     // ---------------------
     // 0f40 - 0f48

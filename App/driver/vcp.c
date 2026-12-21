@@ -16,6 +16,8 @@
 
 #include "driver/vcp.h"
 #include "usb_config.h"
+#include "usbd_core.h"
+#include "usb_dc.h"
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_gpio.h"
 #include "driver/system.h"
@@ -27,6 +29,25 @@
 uint8_t VCP_RxBuf[VCP_RX_BUF_SIZE];
 volatile uint32_t VCP_RxBufPointer = 0;
 
+/* Leave the bus, then come back: the host sees the radio unplugged and plugged
+ * again, and enumerates it from scratch. Resets the USB peripheral (its
+ * address, endpoints, interrupt enables and pull-up) and holds D+ low for
+ * 50 ms. PA11/PA12 end up analog with no pull, the state the USB PHY runs in. */
+static void VCP_LeaveBus(void)
+{
+    LL_APB1_GRP1_ForceReset(LL_APB1_GRP1_PERIPH_USBD);
+    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_11, LL_GPIO_PULL_NO);
+    LL_GPIO_SetPinPull(GPIOA, LL_GPIO_PIN_12, LL_GPIO_PULL_NO);
+    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_11, LL_GPIO_MODE_ANALOG);
+    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12);
+    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);
+    SYSTEM_DelayMs(50);
+    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_ANALOG);
+    LL_APB1_GRP1_ReleaseReset(LL_APB1_GRP1_PERIPH_USBD);
+
+    LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_USBD);
+}
+
 void VCP_Init()
 {
     LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_SYSCFG);
@@ -36,17 +57,8 @@ void VCP_Init()
      * own USB device (36b7:0001) still attached: a host that sees no
      * disconnect keeps that device and never enumerates this firmware's
      * (36b7:ffff), so UV Studio cannot reach it until the radio is switched
-     * off and on. Reset the USB peripheral (its address and pull-up) and hold
-     * D+ low: the host sees the radio unplugged, then plugged again. Boot
-     * only, so a running session is never dropped. */
-    LL_APB1_GRP1_ForceReset(LL_APB1_GRP1_PERIPH_USBD);
-    LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_12);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_OUTPUT);
-    SYSTEM_DelayMs(50);
-    LL_GPIO_SetPinMode(GPIOA, LL_GPIO_PIN_12, LL_GPIO_MODE_ANALOG);
-    LL_APB1_GRP1_ReleaseReset(LL_APB1_GRP1_PERIPH_USBD);
-
-    LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_USBD);
+     * off and on. Boot only here, so a running session is never dropped. */
+    VCP_LeaveBus();
 
     cdc_acm_rx_buf_t rx_buf = {
         .buf = VCP_RxBuf,
@@ -56,6 +68,28 @@ void VCP_Init()
     cdc_acm_init(rx_buf);
 
     NVIC_SetPriority(USBD_IRQn, 3);
+    NVIC_EnableIRQ(USBD_IRQn);
+}
+
+/* Give PA11/PA12 back to USB after something else used them as GPIO (the CW
+ * USB port key modes). That put the USB peripheral in reset with its clock off,
+ * which loses its interrupt enables and endpoint setup; handing back the pins
+ * alone leaves a device that never answers the host's bus reset. Rejoin the
+ * bus the way VCP_Init does and re-run the controller init, without
+ * re-registering the CDC class (cdc_acm_init would link the same interfaces
+ * into CherryUSB's list a second time). */
+void VCP_Reattach(void)
+{
+    NVIC_DisableIRQ(USBD_IRQn);
+
+    VCP_LeaveBus();
+
+    /* Whatever the host had set up is gone with the peripheral reset: drop the
+     * stale address/configuration as a bus reset would, and the CDC session. */
+    usbd_event_reset_handler();
+    cdc_acm_reset_session();
+    usbd_initialize();
+
     NVIC_EnableIRQ(USBD_IRQn);
 }
 
