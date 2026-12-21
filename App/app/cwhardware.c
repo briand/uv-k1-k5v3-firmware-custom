@@ -50,11 +50,13 @@
 #endif
 
 // Local state for last sampled paddles (edge detection)
-static bool     s_last_dit   = false;
-static bool     s_last_dah   = false;
-static uint32_t s_dit_count  = 0;  // consecutive raw reads disagreeing with confirmed dit state
-static uint32_t s_dah_count  = 0;  // consecutive raw reads disagreeing with confirmed dah state
-static bool     s_last_is_dah = false;  // which paddle was pressed most recently (for Ultimatic mode)
+static struct {
+    bool     last_dit;
+    bool     last_dah;
+    bool     last_is_dah;          // which paddle was pressed most recently (for Ultimatic mode)
+    uint32_t dit_count;            // consecutive raw reads disagreeing with confirmed dit state
+    uint32_t dah_count;            // consecutive raw reads disagreeing with confirmed dah state
+} s_hw;
 
 // Read button ring input (SIDE1)
 static void CW_ReadSideButton(bool *ring_out)
@@ -546,8 +548,8 @@ void CW_ReadKeys(CW_Input *in)
         n_ptt = false;
     }
 
-    bool deb_dit = s_last_dit;
-    bool deb_dah = s_last_dah;
+    bool deb_dit = s_hw.last_dit;
+    bool deb_dah = s_hw.last_dah;
     if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) {
         // USB port paddle already went through its own tri-state glitch
         // filter. Honor the single read as-is.
@@ -564,32 +566,32 @@ void CW_ReadKeys(CW_Input *in)
         // want a release glitch-filter apply their own 40ms release debounce
         // in cwkeyer.c and do not depend on this. Any read that agrees with
         // the confirmed state resets the counter.
-        if (n_dit == deb_dit)   s_dit_count = 0;                 // agrees: no change
+        if (n_dit == deb_dit)   s_hw.dit_count = 0;                 // agrees: no change
         else if (!deb_dit) {                                     // rising: three-strike
-            if (++s_dit_count >= 3) { deb_dit = true; s_dit_count = 0; }
-        } else { deb_dit = false; s_dit_count = 0; }             // falling: immediate
+            if (++s_hw.dit_count >= 3) { deb_dit = true; s_hw.dit_count = 0; }
+        } else { deb_dit = false; s_hw.dit_count = 0; }             // falling: immediate
 
-        if (n_dah == deb_dah)   s_dah_count = 0;
+        if (n_dah == deb_dah)   s_hw.dah_count = 0;
         else if (!deb_dah) {
-            if (++s_dah_count >= 3) { deb_dah = true; s_dah_count = 0; }
-        } else { deb_dah = false; s_dah_count = 0; }
+            if (++s_hw.dah_count >= 3) { deb_dah = true; s_hw.dah_count = 0; }
+        } else { deb_dah = false; s_hw.dah_count = 0; }
     }
 
     // Edges computed against previous debounced state.
-    in->dit_rise = (!s_last_dit && deb_dit);
-    in->dah_rise = (!s_last_dah && deb_dah);
+    in->dit_rise = (!s_hw.last_dit && deb_dit);
+    in->dah_rise = (!s_hw.last_dah && deb_dah);
     in->dit = deb_dit;
     in->dah = deb_dah;
     in->ptt = n_ptt;
 
     // Track which paddle was pressed most recently (a fresh press is exactly
     // a rising edge), for Ultimatic mode's "both held -> last one wins" rule.
-    if (in->dit_rise) s_last_is_dah = false;
-    else if (in->dah_rise) s_last_is_dah = true;
-    in->last_is_dah = s_last_is_dah;
+    if (in->dit_rise) s_hw.last_is_dah = false;
+    else if (in->dah_rise) s_hw.last_is_dah = true;
+    in->last_is_dah = s_hw.last_is_dah;
 
-    s_last_dit = deb_dit;
-    s_last_dah = deb_dah;
+    s_hw.last_dit = deb_dit;
+    s_hw.last_dah = deb_dah;
 }
 
 // Configure port ground pin (PA10) for tip/ring paddle input
@@ -709,11 +711,11 @@ void CW_ConfigurePortRing(bool enable)
 // Reset sampled key states (used from keyer init)
 void CW_HW_ResetKeySamples(void)
 {
-    s_last_dit   = false;
-    s_last_dah   = false;
-    s_last_is_dah = false;
-    s_dit_count  = 0;
-    s_dah_count  = 0;
+    s_hw.last_dit   = false;
+    s_hw.last_dah   = false;
+    s_hw.last_is_dah = false;
+    s_hw.dit_count  = 0;
+    s_hw.dah_count  = 0;
 }
 
 

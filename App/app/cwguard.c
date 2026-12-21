@@ -21,10 +21,12 @@
 #include "app/cwguard.h"
 #include "settings.h"
 
-static bool     s_keyed;          // the last action left the carrier on
-static bool     s_locked;         // tripped, waiting for the key to be released
-static uint32_t s_run_start_ms;   // first element after the last character break
-static uint32_t s_off_since_ms;   // when the carrier last went off
+static struct {
+    bool     keyed;                // the last action left the carrier on
+    bool     locked;               // tripped, waiting for the key to be released
+    uint32_t run_start_ms;         // first element after the last character break
+    uint32_t off_since_ms;         // when the carrier last went off
+} s_guard;
 
 CW_Action_t CW_Guard_Filter(CW_Action_t action, uint32_t now_ms, CW_GuardEvent_t *event)
 {
@@ -34,17 +36,17 @@ CW_Action_t CW_Guard_Filter(CW_Action_t action, uint32_t now_ms, CW_GuardEvent_t
 	// gap between characters, and never reached by a stuck paddle's steady 1-dit gaps
 	const uint32_t break_ms = 2400u / gEeprom.CW_KEY_WPM;
 
-	if (keyed && !s_keyed && now_ms - s_off_since_ms >= break_ms)
-		s_run_start_ms = now_ms;
-	if (!keyed && s_keyed)
-		s_off_since_ms = now_ms;
-	s_keyed = keyed;
+	if (keyed && !s_guard.keyed && now_ms - s_guard.off_since_ms >= break_ms)
+		s_guard.run_start_ms = now_ms;
+	if (!keyed && s_guard.keyed)
+		s_guard.off_since_ms = now_ms;
+	s_guard.keyed = keyed;
 
 	*event = CW_GUARD_OK;
 
-	if (s_locked) {
-		if (!keyed && now_ms - s_off_since_ms >= CW_GUARD_RELEASE_MS) {
-			s_locked = false;
+	if (s_guard.locked) {
+		if (!keyed && now_ms - s_guard.off_since_ms >= CW_GUARD_RELEASE_MS) {
+			s_guard.locked = false;
 			*event = CW_GUARD_RELEASED;
 			return action;
 		}
@@ -52,8 +54,8 @@ CW_Action_t CW_Guard_Filter(CW_Action_t action, uint32_t now_ms, CW_GuardEvent_t
 		return CW_ACTION_NONE;
 	}
 
-	if (keyed && now_ms - s_run_start_ms >= CW_GUARD_LIMIT_MS) {
-		s_locked = true;
+	if (keyed && now_ms - s_guard.run_start_ms >= CW_GUARD_LIMIT_MS) {
+		s_guard.locked = true;
 		*event = CW_GUARD_TRIPPED;
 		return CW_ACTION_CARRIER_OFF;
 	}
