@@ -73,8 +73,6 @@ typedef enum {
     CWK_STATE_EMIT_NONE,         // Force a NONE action from the keyer
 } CW_KeyerFSMState_t;
 
-static CW_KeyerFSMState_t s_KeyerFSMState = CWK_STATE_IDLE;
-
 // Bug (semi-automatic) keyer FSM states
 typedef enum {
     BUG_STATE_IDLE = 0,
@@ -85,50 +83,11 @@ typedef enum {
     BUG_STATE_WORD_GAP,     // carrier off, timing inter-word gap (mirrors CWK_STATE_INTER_WORD_GAP)
 } CW_BugFSMState_t;
 
-static CW_BugFSMState_t s_bug_state       = BUG_STATE_IDLE;
-static uint32_t         s_bug_phase_start = 0;
-static bool             s_bug_after_dah   = false;  // the current BUG_STATE_DIT_GAP follows a dah
-static bool             s_bug_dit_memory  = false;  // a dit flicked during a dah or the gap after it
-
-// Internal keyer runtime state
-static uint16_t       s_dit_count  = 0;      // duration in timer ticks (16-bit)
-static uint16_t       s_dah_count  = 0;      // duration in timer ticks (16-bit)
-static uint16_t       s_gap_count  = 0;      // inter-element gap in ticks (1 dit)
-static uint16_t       s_ext_gap_count = 0;       // tick count when auto-char extension kicks in (16-bit)
-static uint16_t       s_char_gap_count = 0;  // inter-char gap in ticks (3 dits)
-static uint16_t       s_word_gap_count = 0;  // inter-word gap in ticks (7 dits)
-static uint32_t       s_elem_start_count = 0;// element start counter (32-bit millis)
-static uint16_t       s_elem_deadline_extra_ms = 0; // extra ms added to first-element deadline when audio path must be opened
-static bool           s_active_is_dit = false;
-static bool           s_pending_alternate = false; // alternate element queued
-/* last sampled paddles moved to app/cwhardware.c */
-static bool           s_last_handkey_ptt = false; // last accepted/confirmed PTT state for handkey mode
-
-// Shared between handkey modes and bug dah handling
-static bool           s_handkey_release_pending = false; // true while waiting out the release debounce
-static uint32_t       s_handkey_release_pending_since_ms = 0; // millis() timestamp the release was first observed
-
 #define CW_HANDKEY_RELEASE_DEBOUNCE_MS 10
-
-// Straight-key decoding (HandkeyDecode)
-static uint8_t        s_hk_gap = 0;     // space the key-up is timing toward: CW_ELEMENT_INTER_CHAR/WORD_SPACE, 0 = none
-static uint32_t       s_hk_edge_ms = 0; // when the straight key last went down or up
 
 // Macro playback state
 #define CW_ROGER_EXTRA_GAP_DITS 2 // proper roger: extra space before its long dah, in dits
 static char s_playback_buf[CW_MACRO_MAX_LEN * 2 + 1]; // decoded with spaces inserted
-static uint16_t s_playback_buf_len = 0; // strlen of the buffer
-static uint16_t s_playback_pos = 0; // index into playback buffer
-static uint8_t s_play_char_pattern = 0; // current char morse pattern (LSB-first)
-static uint8_t s_play_char_len = 0; // number of elements in current char
-static uint8_t s_play_elem_index = 0; // current element index within char
-static bool s_play_long_dah = false; // proper roger: hold each dah for gEeprom.CW_ROGER_DAH_DITS
-static uint16_t s_play_setup_ms = 0; // TX/sidetone setup the current element lost at its start
-static bool s_play_hidden = false; // keep played characters off the TX display line
-static bool s_play_cue = false; // the sidetone dit of CW_ErrorBeep
-static uint8_t s_play_eff_wpm = 0; // Farnsworth effective speed of the playback, 0 = keyer spacing
-static uint16_t s_play_char_gap_count = 0; // playback's char gap: s_char_gap_count, or stretched to s_play_eff_wpm
-static uint16_t s_play_word_gap_count = 0; // playback's word gap, likewise
 
 // Playback FSM states
 typedef enum {
@@ -138,14 +97,52 @@ typedef enum {
     PB_STATE_INTER_CHAR_GAP,
     PB_STATE_INTER_WORD_GAP,
 } PB_State_t;
-static PB_State_t s_pb_state = PB_STATE_IDLE;
-static bool s_play_space_pending = false;  // indicates next char should be shown with a leading space
 
 // Reconfigure requested (apply at idle or after gap)
 static volatile bool s_cfg_dirty = true;
 
-// Keyer enabled flag - this means ALL CW keying, not just paddle FSM.
-static volatile bool s_enable_keyer = false;
+// Keyer, bug, straight-key and playback runtime state, in one zero-initialized
+// struct so every function reaches it from a single base address. Byte fields
+// first: Thumb-1 byte loads only reach 31 bytes past the base, halfwords 62.
+static struct {
+    CW_KeyerFSMState_t KeyerFSMState;
+    CW_BugFSMState_t   bug_state;
+    bool     bug_after_dah;              // the current BUG_STATE_DIT_GAP follows a dah
+    bool     bug_dit_memory;             // a dit flicked during a dah or the gap after it
+    bool     active_is_dit;
+    bool     pending_alternate;          // alternate element queued
+    bool     last_handkey_ptt;           // last accepted/confirmed PTT state for handkey mode
+    bool     handkey_release_pending;    // true while waiting out the release debounce (shared with bug dah handling)
+    uint8_t  hk_gap;                     // space the straight key-up is timing toward: CW_ELEMENT_INTER_CHAR/WORD_SPACE, 0 = none
+    PB_State_t pb_state;
+    uint8_t  play_char_pattern;          // current char morse pattern (LSB-first)
+    uint8_t  play_char_len;              // number of elements in current char
+    uint8_t  play_elem_index;            // current element index within char
+    bool     play_long_dah;              // proper roger: hold each dah for gEeprom.CW_ROGER_DAH_DITS
+    bool     play_hidden;                // keep played characters off the TX display line
+    bool     play_cue;                   // the sidetone dit of CW_ErrorBeep
+    uint8_t  play_eff_wpm;               // Farnsworth effective speed of the playback, 0 = keyer spacing
+    bool     play_space_pending;         // indicates next char should be shown with a leading space
+    volatile bool enable_keyer;          // ALL CW keying, not just the paddle FSM
+
+    uint16_t dit_count;                  // duration in timer ticks
+    uint16_t dah_count;
+    uint16_t gap_count;                  // inter-element gap (1 dit)
+    uint16_t ext_gap_count;              // tick count when auto-char extension kicks in
+    uint16_t char_gap_count;             // inter-char gap (3 dits)
+    uint16_t word_gap_count;             // inter-word gap (7 dits)
+    uint16_t elem_deadline_extra_ms;     // extra ms added to first-element deadline when audio path must be opened
+    uint16_t playback_buf_len;           // strlen of s_playback_buf
+    uint16_t playback_pos;               // index into s_playback_buf
+    uint16_t play_setup_ms;              // TX/sidetone setup the current element lost at its start
+    uint16_t play_char_gap_count;        // playback's char gap: char_gap_count, or stretched to play_eff_wpm
+    uint16_t play_word_gap_count;        // playback's word gap, likewise
+
+    uint32_t bug_phase_start;
+    uint32_t elem_start_count;           // element start (32-bit millis)
+    uint32_t handkey_release_pending_since_ms; // millis() when the release was first observed
+    uint32_t hk_edge_ms;                 // when the straight key last went down or up
+} s_k;
 
 // Last fully configured key input mode. 0xFF means "not configured".
 static uint8_t s_last_key_input_mode = 0xFF;
@@ -156,22 +153,22 @@ bool gCW_FlashlightSending = false;
 
 void CW_KeyerResetRuntime(void)
 {
-    s_KeyerFSMState = CWK_STATE_EMIT_NONE;
+    s_k.KeyerFSMState = CWK_STATE_EMIT_NONE;
 
-    // Do not reset s_elem_start_count here: resetting the element start
+    // Do not reset s_k.elem_start_count here: resetting the element start
     // timestamp can prematurely cancel detection of an inter-word gap
     // when a reconfigure is requested. Preserve the existing timestamp
     // so the idle/word-gap logic remains accurate.
 
-    s_active_is_dit = false;
-    s_pending_alternate = false;
-    s_last_handkey_ptt = false;
-    s_handkey_release_pending = false;
-    s_handkey_release_pending_since_ms = 0;
-    s_bug_state = BUG_STATE_IDLE;
-    s_bug_phase_start = 0;
-    s_bug_after_dah = false;
-    s_bug_dit_memory = false;
+    s_k.active_is_dit = false;
+    s_k.pending_alternate = false;
+    s_k.last_handkey_ptt = false;
+    s_k.handkey_release_pending = false;
+    s_k.handkey_release_pending_since_ms = 0;
+    s_k.bug_state = BUG_STATE_IDLE;
+    s_k.bug_phase_start = 0;
+    s_k.bug_after_dah = false;
+    s_k.bug_dit_memory = false;
 
     // clear any stale edge memory
     CW_HW_ResetKeySamples();
@@ -195,8 +192,8 @@ static void CW_KeyerDeinit()
     gCW_KeyerUsingSD1 = false;
     // Here, not in CW_KeyerResetRuntime: the reconfigure at the end of every TX
     // resets the runtime, and that mustn't lose the gap that ends the character
-    s_hk_gap = 0;
-    s_enable_keyer = false;
+    s_k.hk_gap = 0;
+    s_k.enable_keyer = false;
     s_last_key_input_mode = 0xFF;
 }
 
@@ -297,19 +294,19 @@ void CW_ApplySidetoneGain(void)
 }
 
 // Farnsworth spacing (ARRL, KE3Z): characters keep the keyer's timing and only the
-// char and word gaps stretch, so the text averages s_play_eff_wpm. PARIS is 31 dits
+// char and word gaps stretch, so the text averages s_k.play_eff_wpm. PARIS is 31 dits
 // of elements and element gaps plus 19 of char and word gaps (four 3s and a 7);
 // at the effective speed those gaps get whatever is left of its 60/eff seconds.
 static void CW_UpdatePlaybackGaps(void)
 {
-    if (s_play_eff_wpm == 0 || s_play_eff_wpm >= gEeprom.CW_KEY_WPM) {
-        s_play_char_gap_count = s_char_gap_count;
-        s_play_word_gap_count = s_word_gap_count;
+    if (s_k.play_eff_wpm == 0 || s_k.play_eff_wpm >= gEeprom.CW_KEY_WPM) {
+        s_k.play_char_gap_count = s_k.char_gap_count;
+        s_k.play_word_gap_count = s_k.word_gap_count;
         return;
     }
-    const uint32_t gaps_ticks = TICKS_PER_MINUTE / s_play_eff_wpm - 31U * s_dit_count;
-    s_play_char_gap_count = 3U * gaps_ticks / 19U;
-    s_play_word_gap_count = 7U * gaps_ticks / 19U;
+    const uint32_t gaps_ticks = TICKS_PER_MINUTE / s_k.play_eff_wpm - 31U * s_k.dit_count;
+    s_k.play_char_gap_count = 3U * gaps_ticks / 19U;
+    s_k.play_word_gap_count = 7U * gaps_ticks / 19U;
 }
 
 void CW_UpdateWPM()
@@ -321,12 +318,12 @@ void CW_UpdateWPM()
     #define CW_HALF_DITS_TO_TICKS(h) \
         (((h) * TICKS_PER_MINUTE + wpm * DITS_PER_WORD) / (2U * wpm * DITS_PER_WORD))
 
-    s_dit_count = CW_HALF_DITS_TO_TICKS(2U);
-    s_dah_count = CW_HALF_DITS_TO_TICKS(6U);
-    s_gap_count = s_dit_count; // inter-element gap = 1 dit
-    s_ext_gap_count = CW_HALF_DITS_TO_TICKS(3U); // after 1.5 dits, hold char gap if key pressed
-    s_char_gap_count = CW_HALF_DITS_TO_TICKS(6U); // inter-char gap = 3 dits
-    s_word_gap_count = CW_HALF_DITS_TO_TICKS(14U); // inter-word gap = 7 dits
+    s_k.dit_count = CW_HALF_DITS_TO_TICKS(2U);
+    s_k.dah_count = CW_HALF_DITS_TO_TICKS(6U);
+    s_k.gap_count = s_k.dit_count; // inter-element gap = 1 dit
+    s_k.ext_gap_count = CW_HALF_DITS_TO_TICKS(3U); // after 1.5 dits, hold char gap if key pressed
+    s_k.char_gap_count = CW_HALF_DITS_TO_TICKS(6U); // inter-char gap = 3 dits
+    s_k.word_gap_count = CW_HALF_DITS_TO_TICKS(14U); // inter-word gap = 7 dits
 
     #undef CW_HALF_DITS_TO_TICKS
     CW_UpdatePlaybackGaps();
@@ -334,7 +331,7 @@ void CW_UpdateWPM()
 #if CW_KEYER_DEBUG
     char buf[80];
     sprintf_(buf, "CW_SetWPM: WPM=%u dit=%u dah=%u gap=%u\r\n", 
-             wpm, s_dit_count, s_dah_count, s_gap_count);
+             wpm, s_k.dit_count, s_k.dah_count, s_k.gap_count);
     UART_Send(buf, strlen(buf));
 #endif
 }
@@ -347,7 +344,7 @@ static void CW_KeyerInit()
 #if CW_KEYER_DEBUG
     char buf[80];
     sprintf_(buf, "CW_KeyerInit: enabled:%u WPM=%u last_mode=%u key_input_mode=%u\r\n", 
-             s_enable_keyer, gEeprom.CW_KEY_WPM, s_last_key_input_mode, key_input_mode);
+             s_k.enable_keyer, gEeprom.CW_KEY_WPM, s_last_key_input_mode, key_input_mode);
     UART_Send(buf, strlen(buf));
 #endif
 
@@ -355,7 +352,7 @@ static void CW_KeyerInit()
     CW_KeyerResetRuntime();
     s_cfg_dirty = false;
     // Keyer is already enabled with this mode
-    if (s_enable_keyer && s_last_key_input_mode == key_input_mode) {
+    if (s_k.enable_keyer && s_last_key_input_mode == key_input_mode) {
         return;
     }
 
@@ -375,7 +372,7 @@ static void CW_KeyerInit()
 
     gCW_KeyerUsingSD1 = (key_input_mode & CW_KEY_FLAG_SIDE1) != 0;
     s_last_key_input_mode = key_input_mode;
-    s_enable_keyer = true;
+    s_k.enable_keyer = true;
     gCW_KeyerManagesPtt = CW_PttIsKey();
 }
 
@@ -385,26 +382,26 @@ static void CW_KeyerInit()
 // eff_wpm is the Farnsworth effective speed, 0 for the keyer's own spacing.
 static void CW_BeginPlayback(bool repeat, uint8_t eff_wpm)
 {
-    s_playback_buf_len = (uint16_t)strlen(s_playback_buf);
-    s_playback_pos = 0;
-    s_play_elem_index = 0;
-    s_play_char_len = 0;
-    s_play_char_pattern = 0;
+    s_k.playback_buf_len = (uint16_t)strlen(s_playback_buf);
+    s_k.playback_pos = 0;
+    s_k.play_elem_index = 0;
+    s_k.play_char_len = 0;
+    s_k.play_char_pattern = 0;
 
     // Store repeat flag
     gCW_PlaybackRepeat = repeat;
     gCW_MessageRepeatCountdown_500ms = 0;  // Clear any pending countdown
 
     // Prime the playback FSM to start immediately
-    s_play_space_pending = false;
-    s_play_hidden = false;
-    s_play_cue = false;
-    s_play_eff_wpm = eff_wpm;
+    s_k.play_space_pending = false;
+    s_k.play_hidden = false;
+    s_k.play_cue = false;
+    s_k.play_eff_wpm = eff_wpm;
     CW_UpdatePlaybackGaps();
-    s_pb_state = PB_STATE_INTER_CHAR_GAP;
+    s_k.pb_state = PB_STATE_INTER_CHAR_GAP;
     // Lead in with the keyer's own char gap: only the gaps between characters stretch
-    s_elem_start_count = millis() - (s_play_char_gap_count - s_char_gap_count);
-    gCW_PlaybackActive = (s_playback_buf_len > 0);
+    s_k.elem_start_count = millis() - (s_k.play_char_gap_count - s_k.char_gap_count);
+    gCW_PlaybackActive = (s_k.playback_buf_len > 0);
 }
 
 void CW_StartMacroPlayback(uint8_t macroIndex, bool repeat)
@@ -416,7 +413,7 @@ void CW_StartMacroPlayback(uint8_t macroIndex, bool repeat)
     memset(s_playback_buf, 0, sizeof(s_playback_buf));
     CW_LoadMacro(macroIndex, s_playback_buf, sizeof(s_playback_buf));
     gCW_PlaybackMacroIndex = macroIndex;
-    s_play_long_dah = false;
+    s_k.play_long_dah = false;
     CW_ClearTxDisplay();
     CW_BeginPlayback(repeat, 0);
 
@@ -444,20 +441,20 @@ void CW_StartProperRoger(void)
     if (gCW_Recording || gCW_PlaybackActive) return;
 
     strcpy(s_playback_buf, roger_text[gEeprom.CW_ROGER_TYPE]);
-    s_play_long_dah = true;
+    s_k.play_long_dah = true;
     CW_BeginPlayback(false, 0);
 
     // Skip the char-gap lead-in so the first dit keys on the next poll. Reaching
     // the side key already takes longer than a char gap after any keyed element.
-    s_elem_start_count = millis() - s_char_gap_count;
+    s_k.elem_start_count = millis() - s_k.char_gap_count;
 
     // Keep what was keyed before so the R reads as a reply to it
-    s_play_space_pending = (gCW_TX_DisplayIndex > 0);
+    s_k.play_space_pending = (gCW_TX_DisplayIndex > 0);
 }
 
 bool CW_PlaybackIsProperRoger(void)
 {
-    return gCW_PlaybackActive && s_play_long_dah;
+    return gCW_PlaybackActive && s_k.play_long_dah;
 }
 
 void CW_StartTextPlayback(const char *text, bool show, uint8_t eff_wpm)
@@ -466,9 +463,9 @@ void CW_StartTextPlayback(const char *text, bool show, uint8_t eff_wpm)
 
     strncpy(s_playback_buf, text, sizeof(s_playback_buf) - 1);
     s_playback_buf[sizeof(s_playback_buf) - 1] = '\0';
-    s_play_long_dah = false;
+    s_k.play_long_dah = false;
     CW_BeginPlayback(false, eff_wpm);
-    s_play_hidden = !show;
+    s_k.play_hidden = !show;
 }
 
 void CW_ErrorBeep(void)
@@ -486,15 +483,15 @@ void CW_ErrorBeep(void)
     }
 
     CW_StartTextPlayback("E", false, 0);
-    s_play_cue = true;
+    s_k.play_cue = true;
 
     // skip the char-gap lead-in so the dit answers the key press right away
-    s_elem_start_count = millis() - 3U * CW_ERROR_DIT_TICKS;
+    s_k.elem_start_count = millis() - 3U * CW_ERROR_DIT_TICKS;
 }
 
 bool CW_PlaybackIsCue(void)
 {
-    return gCW_PlaybackActive && s_play_cue;
+    return gCW_PlaybackActive && s_k.play_cue;
 }
 
 bool CW_KeyerIsIdle(void)
@@ -502,13 +499,13 @@ bool CW_KeyerIsIdle(void)
     // A held straight key (the handkey modes, or PTT in the USB paddle modes) is
     // keying too, though the paddle FSMs sit idle under it, and so is a decoded
     // straight key's word until its word gap
-    return (s_KeyerFSMState == CWK_STATE_IDLE || s_KeyerFSMState == CWK_STATE_EMIT_NONE)
-        && s_bug_state == BUG_STATE_IDLE && !s_last_handkey_ptt && !s_hk_gap;
+    return (s_k.KeyerFSMState == CWK_STATE_IDLE || s_k.KeyerFSMState == CWK_STATE_EMIT_NONE)
+        && s_k.bug_state == BUG_STATE_IDLE && !s_k.last_handkey_ptt && !s_k.hk_gap;
 }
 
 void CW_PlaybackExtendElement(uint32_t setup_ms)
 {
-    s_play_setup_ms = (setup_ms > UINT16_MAX) ? UINT16_MAX : (uint16_t)setup_ms;
+    s_k.play_setup_ms = (setup_ms > UINT16_MAX) ? UINT16_MAX : (uint16_t)setup_ms;
 }
 
 // Stop playback immediately (user interrupted)
@@ -517,9 +514,9 @@ void CW_StopPlayback(void)
     gCW_PlaybackActive = false;
     gCW_PlaybackRepeat = false;       // Cancel any pending repeat
     gCW_MessageRepeatCountdown_500ms = 0;
-    s_pb_state = PB_STATE_IDLE;
-    s_playback_buf_len = 0;
-    s_playback_pos = 0;
+    s_k.pb_state = PB_STATE_IDLE;
+    s_k.playback_buf_len = 0;
+    s_k.playback_pos = 0;
 }
 
 // Playback handler - returns CW_Action_t similar to CW_HandleState
@@ -538,48 +535,48 @@ CW_Action_t CW_PlaybackHandleState(void)
         return CW_ACTION_NONE;
     }
 
-    switch (s_pb_state) {
+    switch (s_k.pb_state) {
     case PB_STATE_ACTIVE_ELEMENT: {
-        const uint32_t target = s_play_cue      ? CW_ERROR_DIT_TICKS
-                              : s_active_is_dit ? s_dit_count
-                              : s_play_long_dah ? gEeprom.CW_ROGER_DAH_DITS * (uint32_t)s_dit_count
-                              : s_dah_count;
-        const uint32_t elapsed = millis_since(s_elem_start_count);
-        if (elapsed < target + s_play_setup_ms) {
+        const uint32_t target = s_k.play_cue      ? CW_ERROR_DIT_TICKS
+                              : s_k.active_is_dit ? s_k.dit_count
+                              : s_k.play_long_dah ? gEeprom.CW_ROGER_DAH_DITS * (uint32_t)s_k.dit_count
+                              : s_k.dah_count;
+        const uint32_t elapsed = millis_since(s_k.elem_start_count);
+        if (elapsed < target + s_k.play_setup_ms) {
             return CW_ACTION_CARRIER_HOLD_ON;
         } else {
             // End element
-            s_play_setup_ms = 0;
-            s_elem_start_count = cur_count;
-            s_pb_state = PB_STATE_INTER_ELEMENT_GAP;
+            s_k.play_setup_ms = 0;
+            s_k.elem_start_count = cur_count;
+            s_k.pb_state = PB_STATE_INTER_ELEMENT_GAP;
             return CW_ACTION_CARRIER_OFF;
         }
         break;
     }
 
     case PB_STATE_INTER_ELEMENT_GAP: {
-        const uint32_t elapsed = millis_since(s_elem_start_count);
+        const uint32_t elapsed = millis_since(s_k.elem_start_count);
         // A roger leaves extra space before its long dah
-        const uint8_t next = s_play_elem_index + 1;
-        const bool long_dah_next = s_play_long_dah && next < s_play_char_len
-                                && ((s_play_char_pattern >> next) & 1);
-        if (elapsed >= s_gap_count
-                       + (long_dah_next ? CW_ROGER_EXTRA_GAP_DITS * (uint32_t)s_dit_count : 0)) {
+        const uint8_t next = s_k.play_elem_index + 1;
+        const bool long_dah_next = s_k.play_long_dah && next < s_k.play_char_len
+                                && ((s_k.play_char_pattern >> next) & 1);
+        if (elapsed >= s_k.gap_count
+                       + (long_dah_next ? CW_ROGER_EXTRA_GAP_DITS * (uint32_t)s_k.dit_count : 0)) {
             // Advance to next element in current char
-            s_play_elem_index++;
-            if (s_play_elem_index < s_play_char_len) {
+            s_k.play_elem_index++;
+            if (s_k.play_elem_index < s_k.play_char_len) {
                 // Start next element
-                bool is_dit = (((s_play_char_pattern >> s_play_elem_index) & 1) == 0);
-                s_active_is_dit = is_dit;
-                s_elem_start_count = cur_count;
-                s_pb_state = PB_STATE_ACTIVE_ELEMENT;
+                bool is_dit = (((s_k.play_char_pattern >> s_k.play_elem_index) & 1) == 0);
+                s_k.active_is_dit = is_dit;
+                s_k.elem_start_count = cur_count;
+                s_k.pb_state = PB_STATE_ACTIVE_ELEMENT;
                 return CW_ACTION_CARRIER_ON;
             } else {
-                // Char complete - go to char gap. Keep s_elem_start_count at the
+                // Char complete - go to char gap. Keep s_k.elem_start_count at the
                 // element-end origin (set at element end above) so char/word gaps
                 // are one timeline measured from the last keyed element, like the
                 // recorder in CW_HandleState() - do not reset it here.
-                s_pb_state = PB_STATE_INTER_CHAR_GAP;
+                s_k.pb_state = PB_STATE_INTER_CHAR_GAP;
                 return CW_ACTION_NONE;
             }
         }
@@ -588,68 +585,68 @@ CW_Action_t CW_PlaybackHandleState(void)
     }
 
     case PB_STATE_INTER_CHAR_GAP: {
-        const uint32_t elapsed  = millis_since(s_elem_start_count);
-        const uint32_t char_gap = s_play_cue ? 3U * CW_ERROR_DIT_TICKS : s_play_char_gap_count;
+        const uint32_t elapsed  = millis_since(s_k.elem_start_count);
+        const uint32_t char_gap = s_k.play_cue ? 3U * CW_ERROR_DIT_TICKS : s_k.play_char_gap_count;
         if (elapsed < char_gap) {
             return CW_ACTION_NONE;
         }
         // Move to next character (if any)
-        if (s_playback_pos >= s_playback_buf_len) {
+        if (s_k.playback_pos >= s_k.playback_buf_len) {
             // Done with current pass
             if (gCW_PlaybackRepeat && gEeprom.CW_MESSAGE_REPEAT_DELAY > 0) {
                 // Start repeat countdown (value is in 500ms units)
                 gCW_MessageRepeatCountdown_500ms = gEeprom.CW_MESSAGE_REPEAT_DELAY * 2;
                 gCW_PlaybackActive = false;  // Pause playback while counting down
-                s_pb_state = PB_STATE_IDLE;
+                s_k.pb_state = PB_STATE_IDLE;
             } else {
                 // No repeat or delay is 0 - just stop
                 CW_StopPlayback();
             }
             return CW_ACTION_NONE;
         }
-        char ch = s_playback_buf[s_playback_pos++];
+        char ch = s_playback_buf[s_k.playback_pos++];
         if (ch == ' ') {
             // set pending space for next visible character and play word gap.
             // Origin stays at the last element end (single timeline), so the
             // word boundary lands at 7 units total, not 3 (char gap) + 7.
-            s_play_space_pending = true;
-            s_pb_state = PB_STATE_INTER_WORD_GAP;
+            s_k.play_space_pending = true;
+            s_k.pb_state = PB_STATE_INTER_WORD_GAP;
             return CW_ACTION_NONE;
         }
         // Update TX centerline display with the next char (respect pending space).
         // A roger shows only its R, so the letters leading into it read as part of it.
-        if (!s_play_hidden && !(s_play_long_dah && ch != 'R')) {
-            CW_AddToTxDisplay(ch, s_play_space_pending);
-            s_play_space_pending = false;
+        if (!s_k.play_hidden && !(s_k.play_long_dah && ch != 'R')) {
+            CW_AddToTxDisplay(ch, s_k.play_space_pending);
+            s_k.play_space_pending = false;
         }
 
         // Get morse pattern for char 
         uint8_t patt = 0, len = 0;
         if (!CW_GetMorseForChar(ch, &patt, &len)) {
             // Unknown char - skip
-            s_pb_state = PB_STATE_INTER_CHAR_GAP;
-            s_elem_start_count = cur_count;
+            s_k.pb_state = PB_STATE_INTER_CHAR_GAP;
+            s_k.elem_start_count = cur_count;
             return CW_ACTION_NONE;
         }
-        s_play_char_pattern = patt;
-        s_play_char_len = len;
-        s_play_elem_index = 0;
+        s_k.play_char_pattern = patt;
+        s_k.play_char_len = len;
+        s_k.play_elem_index = 0;
         // Start first element
-        bool is_dit = (((s_play_char_pattern >> s_play_elem_index) & 1) == 0);
-        s_active_is_dit = is_dit;
-        s_elem_start_count = cur_count;
-        s_pb_state = PB_STATE_ACTIVE_ELEMENT;
+        bool is_dit = (((s_k.play_char_pattern >> s_k.play_elem_index) & 1) == 0);
+        s_k.active_is_dit = is_dit;
+        s_k.elem_start_count = cur_count;
+        s_k.pb_state = PB_STATE_ACTIVE_ELEMENT;
         return CW_ACTION_CARRIER_ON;
         break;
     }
 
     case PB_STATE_INTER_WORD_GAP: {
-        const uint32_t elapsed = millis_since(s_elem_start_count);
-        if (elapsed >= s_play_word_gap_count) {
+        const uint32_t elapsed = millis_since(s_k.elem_start_count);
+        if (elapsed >= s_k.play_word_gap_count) {
             // Word gap done - advance to char-gap state with the same origin
-            // preserved. elapsed (>=7) already exceeds s_play_char_gap_count (3),
+            // preserved. elapsed (>=7) already exceeds s_k.play_char_gap_count (3),
             // so the next char is read immediately with no extra wait.
-            s_pb_state = PB_STATE_INTER_CHAR_GAP;
+            s_k.pb_state = PB_STATE_INTER_CHAR_GAP;
         }
         return CW_ACTION_NONE;
         break;
@@ -878,38 +875,38 @@ CW_Action_t ptt_action(void)
 
     if (ptt) {
         // Closed (on either pin) is trusted immediately - see rationale above.
-        s_handkey_release_pending = false;
+        s_k.handkey_release_pending = false;
     } else {
         // Both open. Don't believe it's a real release until it's held for
         // the full window; a fresh closure before then (same pin re-bouncing,
         // or the other pin taking over) cancels the pending release entirely.
-        if (!s_handkey_release_pending) {
-            s_handkey_release_pending = true;
-            s_handkey_release_pending_since_ms = millis();
+        if (!s_k.handkey_release_pending) {
+            s_k.handkey_release_pending = true;
+            s_k.handkey_release_pending_since_ms = millis();
         }
-        if (millis_since(s_handkey_release_pending_since_ms) < CW_HANDKEY_RELEASE_DEBOUNCE_MS) {
-            ptt = s_last_handkey_ptt;
+        if (millis_since(s_k.handkey_release_pending_since_ms) < CW_HANDKEY_RELEASE_DEBOUNCE_MS) {
+            ptt = s_k.last_handkey_ptt;
         }
     }
 
-    if (ptt && !s_last_handkey_ptt) {
+    if (ptt && !s_k.last_handkey_ptt) {
         // PTT pressed
         action = CW_ACTION_CARRIER_ON;
 #if CW_KEYER_DEBUG
         UART_Send("handkey PTT on\r\n", 17);
 #endif
-    } else if (!ptt && s_last_handkey_ptt) {
+    } else if (!ptt && s_k.last_handkey_ptt) {
         // PTT released
         action = CW_ACTION_CARRIER_OFF;
 #if CW_KEYER_DEBUG
         UART_Send("handkey PTT off\r\n", 18);
 #endif
-    } else if (ptt && s_last_handkey_ptt) {
+    } else if (ptt && s_k.last_handkey_ptt) {
         // PTT being held - keep carrier active
         action = CW_ACTION_CARRIER_HOLD_ON;
     }
 
-    s_last_handkey_ptt = ptt;
+    s_k.last_handkey_ptt = ptt;
     return action;
 }
 
@@ -922,17 +919,17 @@ CW_Action_t ptt_action(void)
 static CW_Action_t HandkeyDecode(CW_Action_t action)
 {
     if (action == CW_ACTION_CARRIER_ON) {
-        s_hk_edge_ms = millis();
+        s_k.hk_edge_ms = millis();
     } else if (action == CW_ACTION_CARRIER_OFF) {
         // the key opened when the release debounce first saw it, not 10 ms later
-        const uint32_t up = s_handkey_release_pending_since_ms;
-        CW_EncoderProcessElement(up - s_hk_edge_ms >= 2U * s_dit_count ? CW_ELEMENT_DAH : CW_ELEMENT_DIT);
-        s_hk_edge_ms = up;
-        s_hk_gap = CW_ELEMENT_INTER_CHAR_SPACE;
-    } else if (action == CW_ACTION_NONE && s_hk_gap
-               && millis_since(s_hk_edge_ms) >= (s_hk_gap == CW_ELEMENT_INTER_CHAR_SPACE ? 2U : 5U) * s_dit_count) {
-        CW_EncoderProcessElement(s_hk_gap);
-        s_hk_gap = (s_hk_gap == CW_ELEMENT_INTER_CHAR_SPACE) ? CW_ELEMENT_INTER_WORD_SPACE : 0;
+        const uint32_t up = s_k.handkey_release_pending_since_ms;
+        CW_EncoderProcessElement(up - s_k.hk_edge_ms >= 2U * s_k.dit_count ? CW_ELEMENT_DAH : CW_ELEMENT_DIT);
+        s_k.hk_edge_ms = up;
+        s_k.hk_gap = CW_ELEMENT_INTER_CHAR_SPACE;
+    } else if (action == CW_ACTION_NONE && s_k.hk_gap
+               && millis_since(s_k.hk_edge_ms) >= (s_k.hk_gap == CW_ELEMENT_INTER_CHAR_SPACE ? 2U : 5U) * s_k.dit_count) {
+        CW_EncoderProcessElement(s_k.hk_gap);
+        s_k.hk_gap = (s_k.hk_gap == CW_ELEMENT_INTER_CHAR_SPACE) ? CW_ELEMENT_INTER_WORD_SPACE : 0;
     }
     return action;
 }
@@ -944,10 +941,10 @@ static CW_Action_t HandkeyDecode(CW_Action_t action)
 // action here is NONE or CARRIER_ON.
 static CW_Action_t HandkeyUnderPaddle(CW_Action_t action)
 {
-    if (s_hk_gap) {
+    if (s_k.hk_gap) {
         if (action == CW_ACTION_CARRIER_ON) {
             CW_EncoderProcessElement(CW_ELEMENT_INTER_CHAR_SPACE);
-            s_hk_gap = 0;
+            s_k.hk_gap = 0;
         } else {
             HandkeyDecode(action);  // NONE
         }
@@ -963,29 +960,29 @@ static CW_Action_t CW_HandleBugState(void)
     CW_ReadKeys(&in);
     const uint32_t now = millis();
 
-    switch (s_bug_state) {
+    switch (s_k.bug_state) {
     case BUG_STATE_IDLE:
         if (in.dah) {
-            s_bug_state = BUG_STATE_DAH_HOLD;
+            s_k.bug_state = BUG_STATE_DAH_HOLD;
             return CW_ACTION_CARRIER_ON;
         }
         if (in.dit) {
-            s_bug_phase_start = now;
-            s_elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
-            s_bug_state = BUG_STATE_DIT_ELEMENT;
+            s_k.bug_phase_start = now;
+            s_k.elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
+            s_k.bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
         return CW_ACTION_NONE;
 
     case BUG_STATE_DIT_ELEMENT:
-        if (millis_since(s_bug_phase_start) >= (uint32_t)(s_dit_count + s_elem_deadline_extra_ms)) {
+        if (millis_since(s_k.bug_phase_start) >= (uint32_t)(s_k.dit_count + s_k.elem_deadline_extra_ms)) {
             // Element complete — always finish the full dit before stopping
             CW_EncoderProcessElement(CW_ELEMENT_DIT);
-            s_elem_deadline_extra_ms = 0;
-            s_bug_phase_start = now;
+            s_k.elem_deadline_extra_ms = 0;
+            s_k.bug_phase_start = now;
             // Gap and repeat only if dit is still held at completion; else start the char gap
-            //s_bug_state = in.dit ? BUG_STATE_DIT_GAP : BUG_STATE_CHAR_GAP;
-            s_bug_state = BUG_STATE_DIT_GAP;
+            //s_k.bug_state = in.dit ? BUG_STATE_DIT_GAP : BUG_STATE_CHAR_GAP;
+            s_k.bug_state = BUG_STATE_DIT_GAP;
             return CW_ACTION_CARRIER_OFF;
         }
         return CW_ACTION_CARRIER_HOLD_ON;
@@ -994,42 +991,42 @@ static CW_Action_t CW_HandleBugState(void)
         // Dah is a raw handkey and takes priority immediately, even mid-gap. A
         // remembered dit can't go ahead of it, so it's dropped.
         if (in.dah) {
-            s_bug_after_dah = false;
-            s_bug_dit_memory = false;
-            s_bug_phase_start = now;
-            s_bug_state = BUG_STATE_DAH_HOLD;
+            s_k.bug_after_dah = false;
+            s_k.bug_dit_memory = false;
+            s_k.bug_phase_start = now;
+            s_k.bug_state = BUG_STATE_DAH_HOLD;
             return CW_ACTION_CARRIER_ON;
         }
         // After a dah, a dit flicked during the gap is remembered, so it still
         // plays when it's released before the gap ends
-        if (s_bug_after_dah && in.dit_rise) {
-            s_bug_dit_memory = true;
+        if (s_k.bug_after_dah && in.dit_rise) {
+            s_k.bug_dit_memory = true;
         }
-        if (millis_since(s_bug_phase_start) < (uint32_t)s_gap_count) {
+        if (millis_since(s_k.bug_phase_start) < (uint32_t)s_k.gap_count) {
             // Let the gap complete before deciding what to do next.
             return CW_ACTION_NONE;
         }
-        s_bug_phase_start = now;
-        s_bug_after_dah = false;
-        if (in.dit || s_bug_dit_memory) {
-            s_bug_dit_memory = false;
-            s_bug_state = BUG_STATE_DIT_ELEMENT;
+        s_k.bug_phase_start = now;
+        s_k.bug_after_dah = false;
+        if (in.dit || s_k.bug_dit_memory) {
+            s_k.bug_dit_memory = false;
+            s_k.bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
         // Released by the end of the full gap — no next element, start the char gap
-        s_bug_state = BUG_STATE_CHAR_GAP;
+        s_k.bug_state = BUG_STATE_CHAR_GAP;
         return CW_ACTION_NONE;
 
     case BUG_STATE_DAH_HOLD:
         // A dit flicked while the dah is still down (rolling from dah to dit) is
         // remembered and plays after the gap that follows the dah
         if (in.dit_rise) {
-            s_bug_dit_memory = true;
+            s_k.bug_dit_memory = true;
         }
         if (in.dah) {
             // Held (or re-closed before a pending release below was confirmed) -
             // a fresh closure is always trusted immediately, same as ptt_action().
-            s_handkey_release_pending = false;
+            s_k.handkey_release_pending = false;
             return CW_ACTION_CARRIER_HOLD_ON;
         }
 
@@ -1039,59 +1036,59 @@ static CW_Action_t CW_HandleBugState(void)
         // bounces the same way. Without this, a bounce chain reads as
         // "released" on its first clean open sample, chopping one held dah
         // into several short ones.
-        if (!s_handkey_release_pending) {
-            s_handkey_release_pending = true;
-            s_handkey_release_pending_since_ms = now;
+        if (!s_k.handkey_release_pending) {
+            s_k.handkey_release_pending = true;
+            s_k.handkey_release_pending_since_ms = now;
         }
-        if (millis_since(s_handkey_release_pending_since_ms) < CW_HANDKEY_RELEASE_DEBOUNCE_MS) {
+        if (millis_since(s_k.handkey_release_pending_since_ms) < CW_HANDKEY_RELEASE_DEBOUNCE_MS) {
             return CW_ACTION_CARRIER_HOLD_ON;
         }
-        s_handkey_release_pending = false;
+        s_k.handkey_release_pending = false;
 
-        if(millis_since(s_bug_phase_start) >= (uint32_t)s_gap_count) {
+        if(millis_since(s_k.bug_phase_start) >= (uint32_t)s_k.gap_count) {
             CW_EncoderProcessElement(CW_ELEMENT_DAH);
         }
 
-        s_bug_phase_start = now;
-        s_bug_after_dah = true;
-        //s_bug_state = BUG_STATE_CHAR_GAP;
-        s_bug_state = BUG_STATE_DIT_GAP; // make an element gap
+        s_k.bug_phase_start = now;
+        s_k.bug_after_dah = true;
+        //s_k.bug_state = BUG_STATE_CHAR_GAP;
+        s_k.bug_state = BUG_STATE_DIT_GAP; // make an element gap
         return CW_ACTION_CARRIER_OFF;
 
     case BUG_STATE_CHAR_GAP:
         if (in.dah) {
-            s_bug_phase_start = now;
-            s_bug_state = BUG_STATE_DAH_HOLD;
+            s_k.bug_phase_start = now;
+            s_k.bug_state = BUG_STATE_DAH_HOLD;
             return CW_ACTION_CARRIER_ON;
         }
         if (in.dit) {
-            s_bug_phase_start = now;
-            s_bug_state = BUG_STATE_DIT_ELEMENT;
+            s_k.bug_phase_start = now;
+            s_k.bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
-        if (millis_since(s_bug_phase_start) >= (uint32_t)s_char_gap_count) {
+        if (millis_since(s_k.bug_phase_start) >= (uint32_t)s_k.char_gap_count) {
             // Char gap complete — character boundary reached. Carry over the
             // gap timer (mirrors CWK_STATE_INTER_CHAR_GAP -> CWK_STATE_INTER_WORD_GAP).
             CW_EncoderProcessElement(CW_ELEMENT_INTER_CHAR_SPACE);
-            s_bug_state = BUG_STATE_WORD_GAP;
+            s_k.bug_state = BUG_STATE_WORD_GAP;
         }
         return CW_ACTION_NONE;
 
     case BUG_STATE_WORD_GAP:
         if (in.dah) {
-            s_bug_phase_start = now;
-            s_bug_state = BUG_STATE_DAH_HOLD;
+            s_k.bug_phase_start = now;
+            s_k.bug_state = BUG_STATE_DAH_HOLD;
             return CW_ACTION_CARRIER_ON;
         }
         if (in.dit) {
-            s_bug_phase_start = now;
-            s_bug_state = BUG_STATE_DIT_ELEMENT;
+            s_k.bug_phase_start = now;
+            s_k.bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
-        if (millis_since(s_bug_phase_start) >= (uint32_t)s_word_gap_count) {
+        if (millis_since(s_k.bug_phase_start) >= (uint32_t)s_k.word_gap_count) {
             // Word gap complete
             CW_EncoderProcessElement(CW_ELEMENT_INTER_WORD_SPACE);
-            s_bug_state = BUG_STATE_IDLE;
+            s_k.bug_state = BUG_STATE_IDLE;
         }
         return CW_ACTION_NONE;
     }
@@ -1107,22 +1104,22 @@ CW_Action_t CW_HandleState(void)
     CW_Action_t action = CW_ACTION_NONE;
 
     // Apply pending init if needed.
-    if (s_cfg_dirty && s_KeyerFSMState == CWK_STATE_IDLE && s_bug_state == BUG_STATE_IDLE) {
+    if (s_cfg_dirty && s_k.KeyerFSMState == CWK_STATE_IDLE && s_k.bug_state == BUG_STATE_IDLE) {
         // Defer applying configuration while we're inside a potential word gap
         // so we don't reset timing before an inter-word space can be detected.
 #if CW_KEYER_DEBUG
         {
             char dbg_init[80];
-            sprintf_(dbg_init, "CFG_DIRTY at idle: now=%u s_elem_start=%u idle_elapsed=%u word_gap=%u\r\n", millis(), s_elem_start_count, millis_since(s_elem_start_count), s_word_gap_count);
+            sprintf_(dbg_init, "CFG_DIRTY at idle: now=%u s_elem_start=%u idle_elapsed=%u word_gap=%u\r\n", millis(), s_k.elem_start_count, millis_since(s_k.elem_start_count), s_k.word_gap_count);
             UART_Send(dbg_init, strlen(dbg_init));
         }
 #endif
-        if (millis_since(s_elem_start_count) >= (uint32_t)s_word_gap_count) {
+        if (millis_since(s_k.elem_start_count) >= (uint32_t)s_k.word_gap_count) {
             CW_KeyerInit();
         }
         return CW_ACTION_NONE;
-    } else if (s_KeyerFSMState == CWK_STATE_EMIT_NONE || !s_enable_keyer) {
-        s_KeyerFSMState = CWK_STATE_IDLE;
+    } else if (s_k.KeyerFSMState == CWK_STATE_EMIT_NONE || !s_k.enable_keyer) {
+        s_k.KeyerFSMState = CWK_STATE_IDLE;
         return CW_ACTION_NONE;
     }
 
@@ -1140,22 +1137,22 @@ CW_Action_t CW_HandleState(void)
     // paddle, in HandkeyUnderPaddle when the paddle takes back over. In FMC, PTT
     // stays the voice PTT instead.
     if ((gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_USB_PORT) && CW_PttIsKey()
-        && (s_last_handkey_ptt
-            || (GPIO_IsPttPressed() && s_KeyerFSMState != CWK_STATE_ACTIVE_ELEMENT
-                && s_bug_state != BUG_STATE_DIT_ELEMENT && s_bug_state != BUG_STATE_DAH_HOLD))) {
-        if (!s_last_handkey_ptt && s_hk_gap != CW_ELEMENT_INTER_CHAR_SPACE) {
+        && (s_k.last_handkey_ptt
+            || (GPIO_IsPttPressed() && s_k.KeyerFSMState != CWK_STATE_ACTIVE_ELEMENT
+                && s_k.bug_state != BUG_STATE_DIT_ELEMENT && s_k.bug_state != BUG_STATE_DAH_HOLD))) {
+        if (!s_k.last_handkey_ptt && s_k.hk_gap != CW_ELEMENT_INTER_CHAR_SPACE) {
             // Taking over from the paddle: end its character, and start the paddle
             // FSMs over from idle so a gap they were timing (or an element they
             // remembered) can't land in the PTT's character when they resume. IDLE,
             // not the reset's EMIT_NONE, which would drop the carrier for a poll.
             CW_EncoderProcessElement(CW_ELEMENT_INTER_CHAR_SPACE);
             CW_KeyerResetRuntime();
-            s_KeyerFSMState = CWK_STATE_IDLE;
+            s_k.KeyerFSMState = CWK_STATE_IDLE;
         }
         action = HandkeyDecode(ptt_action());
         // The release debounce is shared with the bug's dah: don't hand it a stale one
-        if (!s_last_handkey_ptt)
-            s_handkey_release_pending = false;
+        if (!s_k.last_handkey_ptt)
+            s_k.handkey_release_pending = false;
         return action;
     }
 
@@ -1167,7 +1164,7 @@ CW_Action_t CW_HandleState(void)
     // Input struct - will be sampled at appropriate times in each state
     CW_Input in = {0};
 
-    switch (s_KeyerFSMState) {
+    switch (s_k.KeyerFSMState) {
     ///
     ///  IDLE
     ///
@@ -1186,21 +1183,21 @@ CW_Action_t CW_HandleState(void)
 #endif
         if (in.dit || in.dah) {
             if (in.dit && !in.dah) {
-                s_active_is_dit = true;
+                s_k.active_is_dit = true;
             } else if (in.dah && !in.dit) {
-                s_active_is_dit = false;
+                s_k.active_is_dit = false;
             } else if (gEeprom.CW_KEYER_MODE == CW_KEYER_MODE_ULTIMATIC) {
                 // both pressed -> send whichever paddle was pressed last
-                s_active_is_dit = !in.last_is_dah;
+                s_k.active_is_dit = !in.last_is_dah;
             } else {
                 // both pressed -> toggle previous element type (dit->dah, dah->dit)
-                s_active_is_dit = !s_active_is_dit;
+                s_k.active_is_dit = !s_k.active_is_dit;
             }
 
-            s_pending_alternate = false;
-            s_elem_start_count = cur_count;
-            s_elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
-            s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
+            s_k.pending_alternate = false;
+            s_k.elem_start_count = cur_count;
+            s_k.elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
+            s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
 #if CW_KEYER_DEBUG
             UART_Send("keyer going active\r\n", 20);
 #endif
@@ -1212,8 +1209,8 @@ CW_Action_t CW_HandleState(void)
     ///  ACTIVE
     ///
     case CWK_STATE_ACTIVE_ELEMENT:
-        const uint32_t target = s_active_is_dit ? s_dit_count : s_dah_count;
-        const uint32_t elapsed_elem = millis_since(s_elem_start_count);
+        const uint32_t target = s_k.active_is_dit ? s_k.dit_count : s_k.dah_count;
+        const uint32_t elapsed_elem = millis_since(s_k.elem_start_count);
 
 #if CW_KEYER_DEBUG
         {
@@ -1221,13 +1218,13 @@ CW_Action_t CW_HandleState(void)
             if (++debug_count % 10 == 0) {  // Print every 10th iteration
                 char buf[80];
                 sprintf_(buf, "elem: elapsed=%u target=%u start=%u cur=%u\r\n", 
-                         elapsed_elem, target, s_elem_start_count, (unsigned)cur_count);
+                         elapsed_elem, target, s_k.elem_start_count, (unsigned)cur_count);
                 UART_Send(buf, strlen(buf));
             }
         }
 #endif
         // Sample paddles for memory logic - skip if we already know alternate is pending.
-        if(!s_pending_alternate)
+        if(!s_k.pending_alternate)
         {
             CW_ReadKeys(&in);
 
@@ -1236,43 +1233,43 @@ CW_Action_t CW_HandleState(void)
                 // Type A (and Ultimatic): edge detection for opposite paddle throughout
                 // element, so a brief tap that's released before this element ends is
                 // still remembered and fires next instead of being silently dropped.
-                if (s_active_is_dit && in.dah_rise) {
-                    s_pending_alternate = true;
-                } else if (!s_active_is_dit && in.dit_rise) {
-                    s_pending_alternate = true;
+                if (s_k.active_is_dit && in.dah_rise) {
+                    s_k.pending_alternate = true;
+                } else if (!s_k.active_is_dit && in.dit_rise) {
+                    s_k.pending_alternate = true;
                 }
             } else if (gEeprom.CW_KEYER_MODE == CW_IAMBIC_MODE_B) {
                 // "Elecraft style" Type B with an edge-trigger during the first third of a dah
                 // (so holding the alternate on the way into the element won't trigger it)
-                if ((!s_active_is_dit) && (elapsed_elem < s_dit_count)) {
+                if ((!s_k.active_is_dit) && (elapsed_elem < s_k.dit_count)) {
                     if (in.dit_rise) {
-                        s_pending_alternate = true;
+                        s_k.pending_alternate = true;
                     }
                 } else {
                     // Standard Type B logic: state detection
-                    if (s_active_is_dit && in.dah) {
-                        s_pending_alternate = true;
-                    } else if (!s_active_is_dit && in.dit) {
-                        s_pending_alternate = true;
+                    if (s_k.active_is_dit && in.dah) {
+                        s_k.pending_alternate = true;
+                    } else if (!s_k.active_is_dit && in.dit) {
+                        s_k.pending_alternate = true;
                     }
                 }
             }
         }
 
-        if (elapsed_elem >= target + s_elem_deadline_extra_ms) {
-            s_elem_deadline_extra_ms = 0;
+        if (elapsed_elem >= target + s_k.elem_deadline_extra_ms) {
+            s_k.elem_deadline_extra_ms = 0;
             action = CW_ACTION_CARRIER_OFF;
-            s_elem_start_count = cur_count;
+            s_k.elem_start_count = cur_count;
 #if CW_KEYER_DEBUG
             {
                 char dbg3[96];
-                sprintf_(dbg3, "ELEMENT_END: cur=%u target=%u set s_elem_start=%u\r\n", cur_count, target, s_elem_start_count);
+                sprintf_(dbg3, "ELEMENT_END: cur=%u target=%u set s_elem_start=%u\r\n", cur_count, target, s_k.elem_start_count);
                 UART_Send(dbg3, strlen(dbg3));
             }
 #endif
             // Emit element to encoder on state exit
-            CW_EncoderProcessElement(s_active_is_dit ? CW_ELEMENT_DIT : CW_ELEMENT_DAH);
-            s_KeyerFSMState = CWK_STATE_INTER_ELEMENT_GAP;
+            CW_EncoderProcessElement(s_k.active_is_dit ? CW_ELEMENT_DIT : CW_ELEMENT_DAH);
+            s_k.KeyerFSMState = CWK_STATE_INTER_ELEMENT_GAP;
         } else {
             // Carrier is on and should remain on during element
             action = CW_ACTION_CARRIER_HOLD_ON;
@@ -1283,10 +1280,10 @@ CW_Action_t CW_HandleState(void)
     ///   ELEMENT GAP
     ///
     case CWK_STATE_INTER_ELEMENT_GAP: {
-        const uint32_t elapsed_gap = millis_since(s_elem_start_count);
+        const uint32_t elapsed_gap = millis_since(s_k.elem_start_count);
         
         // Read only if needed
-        if(!s_pending_alternate)
+        if(!s_k.pending_alternate)
         {
             // keep doing sampling during gap for memory logic
             CW_ReadKeys(&in);
@@ -1294,21 +1291,21 @@ CW_Action_t CW_HandleState(void)
             // Mode A style edge detection for opposite key throughout element AND gap,
             // for iambic A/B and Ultimatic alike, so a brief tap released before the
             // gap ends is still remembered instead of being silently dropped.
-            if (s_active_is_dit && in.dah_rise) {
-                s_pending_alternate = true;
-            } else if (!s_active_is_dit && in.dit_rise) {
-                s_pending_alternate = true;
+            if (s_k.active_is_dit && in.dah_rise) {
+                s_k.pending_alternate = true;
+            } else if (!s_k.active_is_dit && in.dit_rise) {
+                s_k.pending_alternate = true;
             }
         }
-        if (elapsed_gap >= s_gap_count) {
+        if (elapsed_gap >= s_k.gap_count) {
 
             bool next_is_dit = false;
             bool have_next = false;
 
             // alternating is already decided
-            if(s_pending_alternate)
+            if(s_k.pending_alternate)
             {
-                if(!s_active_is_dit)
+                if(!s_k.active_is_dit)
                     next_is_dit = true;
                 have_next = true;
             }
@@ -1329,24 +1326,24 @@ CW_Action_t CW_HandleState(void)
                         // both pressed -> send whichever paddle was pressed last
                         next_is_dit = !in.last_is_dah;
                     } else { /* both pressed -> choose opposite of previous */
-                        next_is_dit = !s_active_is_dit;
+                        next_is_dit = !s_k.active_is_dit;
                     }
                     have_next = true;
                 }
             } 
 
-            s_pending_alternate = false;
+            s_k.pending_alternate = false;
 
             if (have_next) {
-                s_elem_start_count = cur_count;  // start new count for the new element
-                s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
-                s_active_is_dit = next_is_dit;
+                s_k.elem_start_count = cur_count;  // start new count for the new element
+                s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
+                s_k.active_is_dit = next_is_dit;
                 // Sample now and log if this creates a dit while only dah is pressed
                 CW_ReadKeys(&in);
                 action = CW_ACTION_CARRIER_ON;				
             } else {
                 // No key input - transition to inter-char gap (carry over timing)
-                s_KeyerFSMState = CWK_STATE_INTER_CHAR_GAP;
+                s_k.KeyerFSMState = CWK_STATE_INTER_CHAR_GAP;
             }
         }
 		break;
@@ -1356,41 +1353,41 @@ CW_Action_t CW_HandleState(void)
     ///    CHAR GAP
     ///
 	case CWK_STATE_INTER_CHAR_GAP: {
-            const uint32_t elapsed_gap = millis_since(s_elem_start_count);
+            const uint32_t elapsed_gap = millis_since(s_k.elem_start_count);
 
-		if (elapsed_gap < s_char_gap_count) {  // until char gap complete
+		if (elapsed_gap < s_k.char_gap_count) {  // until char gap complete
 
             CW_ReadKeys(&in);
             bool have_key = (in.dit || in.dah);
 
-            if (elapsed_gap < s_ext_gap_count) {
+            if (elapsed_gap < s_k.ext_gap_count) {
 			    // Early period: immediate send, same character continues
                 if (have_key) {
                     // If both pressed: choose the opposite of the prior element (if prior was dit, send dah; otherwise send dit)
                     if (in.dit && !in.dah) {
-                        s_active_is_dit = true;
+                        s_k.active_is_dit = true;
                     } else if (in.dah && !in.dit) {
-                        s_active_is_dit = false;
+                        s_k.active_is_dit = false;
                     } else if (gEeprom.CW_KEYER_MODE == CW_KEYER_MODE_ULTIMATIC) {
                         // both pressed -> send whichever paddle was pressed last
-                        s_active_is_dit = !in.last_is_dah;
+                        s_k.active_is_dit = !in.last_is_dah;
                     } else { // both pressed -> toggle previous
-                        s_active_is_dit = !s_active_is_dit;
+                        s_k.active_is_dit = !s_k.active_is_dit;
                     }
 
-                    s_elem_start_count = cur_count;
-                    s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
+                    s_k.elem_start_count = cur_count;
+                    s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
                     action = CW_ACTION_CARRIER_ON;
                 }
 		    } else {
 			    // Hold period (ext_gap <= elapsed < char_gap): queue key but wait for char_gap deadline
-			    if (have_key && !s_pending_alternate) {
-				    s_pending_alternate = true;
+			    if (have_key && !s_k.pending_alternate) {
+				    s_k.pending_alternate = true;
 				    if (gEeprom.CW_KEYER_MODE == CW_KEYER_MODE_ULTIMATIC && in.dit && in.dah) {
 				        // both pressed -> send whichever paddle was pressed last
-				        s_active_is_dit = !in.last_is_dah;
+				        s_k.active_is_dit = !in.last_is_dah;
 				    } else {
-				        s_active_is_dit = in.dit;
+				        s_k.active_is_dit = in.dit;
 				    }
 			    }
             }
@@ -1402,18 +1399,18 @@ CW_Action_t CW_HandleState(void)
             {
                 char dbg4[96];
                 const uint32_t now = millis();
-                sprintf_(dbg4, "CHAR_GAP_COMPLETE: now=%u s_elem_start=%u elapsed=%u char_gap=%u\r\n", now, s_elem_start_count, millis_since(s_elem_start_count), s_char_gap_count);
+                sprintf_(dbg4, "CHAR_GAP_COMPLETE: now=%u s_elem_start=%u elapsed=%u char_gap=%u\r\n", now, s_k.elem_start_count, millis_since(s_k.elem_start_count), s_k.char_gap_count);
                 UART_Send(dbg4, strlen(dbg4));
             }
 #endif
-			if (s_pending_alternate) {
+			if (s_k.pending_alternate) {
 				// Send queued key now because the gap is over
-				s_pending_alternate = false;
-				s_elem_start_count = cur_count;
-				s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
+				s_k.pending_alternate = false;
+				s_k.elem_start_count = cur_count;
+				s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
 				action = CW_ACTION_CARRIER_ON;
 			} else {
-				s_KeyerFSMState = CWK_STATE_INTER_WORD_GAP;
+				s_k.KeyerFSMState = CWK_STATE_INTER_WORD_GAP;
 			}
 		}
 		break;
@@ -1424,12 +1421,12 @@ CW_Action_t CW_HandleState(void)
     ///
 	case CWK_STATE_INTER_WORD_GAP: {
         // Post char-gap: monitor and send immediately, or goto idle at word_gap
-        const uint32_t elapsed_gap = millis_since(s_elem_start_count);
+        const uint32_t elapsed_gap = millis_since(s_k.elem_start_count);
         // Debug: log elapsed vs configured word gap and current paddle state
 #if CW_KEYER_DEBUG
         {
             char dbg[80];
-            sprintf_(dbg, "INTER_WORD_GAP: elapsed=%u word=%u dit=%d dah=%d\r\n", elapsed_gap, s_word_gap_count, in.dit, in.dah);
+            sprintf_(dbg, "INTER_WORD_GAP: elapsed=%u word=%u dit=%d dah=%d\r\n", elapsed_gap, s_k.word_gap_count, in.dit, in.dah);
             UART_Send(dbg, strlen(dbg));
         }
 #endif
@@ -1438,29 +1435,29 @@ CW_Action_t CW_HandleState(void)
         if (in.dit || in.dah) {
             if (gEeprom.CW_KEYER_MODE == CW_KEYER_MODE_ULTIMATIC && in.dit && in.dah) {
                 // both pressed -> send whichever paddle was pressed last
-                s_active_is_dit = !in.last_is_dah;
+                s_k.active_is_dit = !in.last_is_dah;
             } else {
-                s_active_is_dit = in.dit;
+                s_k.active_is_dit = in.dit;
             }
-			s_elem_start_count = cur_count;
-			s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
+			s_k.elem_start_count = cur_count;
+			s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
 			action = CW_ACTION_CARRIER_ON;
-            } else if (elapsed_gap >= s_word_gap_count) {
+            } else if (elapsed_gap >= s_k.word_gap_count) {
 #if CW_KEYER_DEBUG
                 {
                     char dbg2[80];
-                    sprintf_(dbg2, "INTER_WORD_GAP: triggering INTER_WORD_SPACE (elapsed=%u >= %u)\r\n", elapsed_gap, s_word_gap_count);
+                    sprintf_(dbg2, "INTER_WORD_GAP: triggering INTER_WORD_SPACE (elapsed=%u >= %u)\r\n", elapsed_gap, s_k.word_gap_count);
                     UART_Send(dbg2, strlen(dbg2));
                 }
 #endif
                 CW_EncoderProcessElement(CW_ELEMENT_INTER_WORD_SPACE);
-                s_KeyerFSMState = CWK_STATE_IDLE;
+                s_k.KeyerFSMState = CWK_STATE_IDLE;
             }
 		break;
 	}
 
 	default:
-		s_KeyerFSMState = CWK_STATE_IDLE;
+		s_k.KeyerFSMState = CWK_STATE_IDLE;
 		break;
 	}
 

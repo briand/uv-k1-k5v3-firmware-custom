@@ -124,10 +124,13 @@ static uint8_t ProsignLength(const char *s)
 #define MORSE_TABLE_SIZE (sizeof(MORSE_TABLE) / sizeof(MORSE_TABLE[0]))
 
 // Encoder state machine
-static uint16_t s_encoder_pattern = 0;  // Accumulated pattern; 16 bits so a dah in bit 8 can't pass for SOS
-static uint8_t s_encoder_length = 0;   // Number of elements in pattern
-static bool s_encoder_space_pending = false;  // Word space before next char
-static bool s_encoder_overflow = false;  // More than 9 elements sent (invalid char)
+// Encoder state machine
+static struct {
+    uint16_t encoder_pattern;      // Accumulated pattern; 16 bits so a dah in bit 8 can't pass for SOS
+    uint8_t  encoder_length;       // Number of elements in pattern
+    bool     encoder_space_pending; // Word space before next char
+    bool     encoder_overflow;     // More than 9 elements sent (invalid char)
+} s_enc;
 
 // Recording state
 bool gCW_Recording = false;
@@ -450,21 +453,21 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 	switch (element) {
 	case CW_ELEMENT_DIT:
 		// Add a dit (0) to the pattern; 9 elements is the longest character (SOS)
-		if (s_encoder_length < 9) {
+		if (s_enc.encoder_length < 9) {
 			// Pattern LSB first, so no shift needed for new bit
-			s_encoder_length++;
+			s_enc.encoder_length++;
 		} else {
-			s_encoder_overflow = true;
+			s_enc.encoder_overflow = true;
 		}
 		break;
 
 	case CW_ELEMENT_DAH:
 		// Add a dah (1) to the pattern
-		if (s_encoder_length < 9) {
-			s_encoder_pattern |= (uint16_t)(1u << s_encoder_length);
-			s_encoder_length++;
+		if (s_enc.encoder_length < 9) {
+			s_enc.encoder_pattern |= (uint16_t)(1u << s_enc.encoder_length);
+			s_enc.encoder_length++;
 		} else {
-			s_encoder_overflow = true;
+			s_enc.encoder_overflow = true;
 		}
 		break;
 		
@@ -473,12 +476,12 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 #if CW_ENCODER_DEBUG
 		{
 			char buf[64];
-			sprintf_(buf, "DECODE: pattern=%u len=%d\r\n", s_encoder_pattern, s_encoder_length);
+			sprintf_(buf, "DECODE: pattern=%u len=%d\r\n", s_enc.encoder_pattern, s_enc.encoder_length);
 			UART_Send(buf, strlen(buf));
 		}
 #endif
-		if (s_encoder_length > 0) {
-			char ch = s_encoder_overflow ? 0 : CW_DecodePattern(s_encoder_pattern, s_encoder_length);
+		if (s_enc.encoder_length > 0) {
+			char ch = s_enc.encoder_overflow ? 0 : CW_DecodePattern(s_enc.encoder_pattern, s_enc.encoder_length);
 #if CW_ENCODER_DEBUG
 			{
 				char buf[64];
@@ -492,7 +495,7 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 #if CW_ENCODER_DEBUG
 				// Print decoded character for debug
 				char buf[32];
-				if (s_encoder_space_pending) {
+				if (s_enc.encoder_space_pending) {
 					sprintf_(buf, "CW: (space) [%c]\r\n", ch);
 				} else {
 					sprintf_(buf, "CW: [%c]\r\n", ch);
@@ -502,15 +505,15 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 				
 				// Emit to recorder if recording
 				if (gCW_Recording && gCW_RecordLength < CW_MACRO_MAX_LEN) {
-					gCW_RecordBuffer[gCW_RecordLength++] = CW_MACRO_ENCODE(ch, s_encoder_space_pending);
+					gCW_RecordBuffer[gCW_RecordLength++] = CW_MACRO_ENCODE(ch, s_enc.encoder_space_pending);
 					gCW_RecordNewChar = true;
 				}
 				// Add to TX display buffer unless recording is already full
 				if (can_update_display) {
-					CW_AddToTxDisplay(ch, s_encoder_space_pending);
+					CW_AddToTxDisplay(ch, s_enc.encoder_space_pending);
 				}
 #ifdef ENABLE_CODE_PRACTICE
-				CPO_OnChar(ch, s_encoder_space_pending);   // no-op unless a drill is running
+				CPO_OnChar(ch, s_enc.encoder_space_pending);   // no-op unless a drill is running
 #endif
 			}
 #ifdef ENABLE_CODE_PRACTICE
@@ -518,26 +521,26 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 				// An unknown pattern (such as the 8-dit error signal), or a run past 9
 				// elements (a held paddle), is dropped everywhere else. Practice shows it so a
 				// fumble can't pass unseen, and the callsign drill scores it as a miss.
-				CW_AddToTxDisplay(CW_CHAR_UNKNOWN, s_encoder_space_pending);
-				CPO_OnChar(CW_CHAR_UNKNOWN, s_encoder_space_pending);
+				CW_AddToTxDisplay(CW_CHAR_UNKNOWN, s_enc.encoder_space_pending);
+				CPO_OnChar(CW_CHAR_UNKNOWN, s_enc.encoder_space_pending);
 			}
 #endif
 			
 			// Reset for next character
-			s_encoder_pattern = 0;
-			s_encoder_length = 0;
-			s_encoder_space_pending = false;
-			s_encoder_overflow = false;
+			s_enc.encoder_pattern = 0;
+			s_enc.encoder_length = 0;
+			s_enc.encoder_space_pending = false;
+			s_enc.encoder_overflow = false;
 		}
 		break;
 
 	case CW_ELEMENT_INTER_WORD_SPACE:
 		// Mark that next character should have space before it
 		// Also reset encoder state for next character
-		s_encoder_pattern = 0;
-		s_encoder_length = 0;
-		s_encoder_space_pending = true;
-		s_encoder_overflow = false;
+		s_enc.encoder_pattern = 0;
+		s_enc.encoder_length = 0;
+		s_enc.encoder_space_pending = true;
+		s_enc.encoder_overflow = false;
 		break;
 	}
 }
@@ -555,10 +558,10 @@ void CW_StartRecording(uint8_t macroIndex)
 	CW_ClearTxDisplay();
 	
 	// Reset encoder state
-	s_encoder_pattern = 0;
-	s_encoder_length = 0;
-	s_encoder_space_pending = false;
-	s_encoder_overflow = false;
+	s_enc.encoder_pattern = 0;
+	s_enc.encoder_length = 0;
+	s_enc.encoder_space_pending = false;
+	s_enc.encoder_overflow = false;
 }
 
 void CW_StopRecording(void)
