@@ -2620,39 +2620,26 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 }
 
 #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
-// What a key can change about the menu position. When any of it moves, CW
-// enunciation reads the new position: scrolling the categories or items, going
-// in or out of a level, or changing a value.
-typedef struct {
-#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
-    uint8_t level;
-#endif
-    uint8_t cursor;
-    bool    inSubMenu;
-    int32_t selection;
-    uint8_t askConfirm;
-    uint8_t inputIndex;
-} MenuPosition_t;
-
-static void MENU_GetPosition(MenuPosition_t *p)
+// What a key can change about the menu position, but the selection, packed one
+// byte each. When it or the selection moves, CW enunciation reads the new
+// position: scrolling the categories or items, going in or out of a level, or
+// changing a value.
+static uint32_t MENU_Position(void)
 {
-    memset(p, 0, sizeof(*p));
+    uint32_t level = gIsInSubMenu;
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
-    p->level      = gMenuLevel;
+    level |= (uint32_t)gMenuLevel << 1;
 #endif
-    p->cursor     = gMenuCursor;
-    p->inSubMenu  = gIsInSubMenu;
-    p->selection  = gSubMenuSelection;
-    p->askConfirm = gAskForConfirmation;
-    p->inputIndex = gInputBoxIndex;
+    return gMenuCursor | level << 8 | (uint32_t)gAskForConfirmation << 16
+        | (uint32_t)gInputBoxIndex << 24;
 }
 #endif
 
 void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
-    MenuPosition_t before, after;
-    MENU_GetPosition(&before);
+    const uint32_t position  = MENU_Position();
+    const int32_t  selection = gSubMenuSelection;
 #endif
 
     switch (Key)
@@ -2724,8 +2711,7 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     }
 
 #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
-    MENU_GetPosition(&after);
-    if (memcmp(&before, &after, sizeof(before)) != 0)
+    if (MENU_Position() != position || gSubMenuSelection != selection)
         CW_EnunciateMenu();
 #endif
 }

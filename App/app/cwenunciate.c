@@ -21,6 +21,9 @@
 // Elements are gated by the tone frequency word, as cwapp's local sidetone
 // path does. Nothing here goes near the RF path, so it can't key the radio.
 //
+// No power save handling: a key press leaves power save before it acts, and
+// APP_Update doesn't start it while a message is busy (CW_EnunciateIsBusy).
+//
 // The audio setup is kept from one message to the next (s_owns_audio), so
 // scrolling through the menu doesn't hand the audio back to RX, with its pop,
 // between announcements. RX gets it back when a message ends with no other
@@ -117,24 +120,16 @@ static void LoadText(const char *pText)
 }
 
 // Frequency in 10 Hz units: the MHz digits, a word gap, then the fraction with
-// trailing zeros dropped, e.g. 146.520 -> "146 52", 446.00625 -> "446 00625"
+// trailing zeros dropped, e.g. 146.520 -> "146 52", 446.00625 -> "446 00625".
+// A whole MHz leaves a trailing space, which LoadText drops.
 static void FormatFrequency(char *pText, uint32_t frequency)
 {
-    char     fraction[6];
-    uint32_t rest = frequency % 100000U;
-    int8_t   last = -1;  // last non-zero fraction digit
+    char *p = pText + sprintf(pText, "%u %05u", (unsigned)(frequency / 100000U),
+                              (unsigned)(frequency % 100000U));
 
-    for (int8_t i = 4; i >= 0; i--)
-    {
-        fraction[i] = (char)('0' + rest % 10U);
-        rest /= 10U;
-    }
-    for (int8_t i = 0; i < 5; i++)
-        if (fraction[i] != '0')
-            last = i;
-    fraction[last + 1] = '\0';
-
-    sprintf(pText, last < 0 ? "%u" : "%u %s", (unsigned)(frequency / 100000U), fraction);
+    while (*--p == '0')  // stops at the space at the latest
+        ;
+    p[1] = '\0';
 }
 
 // What the main screen shows for the selected VFO: the channel name if the
@@ -180,9 +175,6 @@ static void SetupAudio(void)
         if (gFmRadioMode)
             BK1080_Mute(true);
 #endif
-
-        if (gCurrentFunction == FUNCTION_POWER_SAVE && gRxIdleMode)
-            BK4819_RX_TurnOn();
 
         s_owns_audio = true;
     }
@@ -242,9 +234,6 @@ static void ReleaseAudio(void)
         if (!gEnableSpeaker)
             AUDIO_AudioPathOff();
     }
-
-    if (gCurrentFunction == FUNCTION_POWER_SAVE && gRxIdleMode)
-        BK4819_Sleep();
 
 #ifdef ENABLE_VOX
     gVoxResumeCountdown = 80;
