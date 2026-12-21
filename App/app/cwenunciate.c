@@ -186,7 +186,8 @@ static void SetupAudio(void)
     BK4819_SetAF(BK4819_AF_ALAM);
 
     if (!AUDIO_IsAudioPathOn())
-    {
+    {   // as AUDIO_PlayBeep: the AF and gain change settles before the amp comes up
+        SYSTEM_DelayMs(20);
         AUDIO_AudioPathOn();
         SYSTEM_DelayMs(10);
     }
@@ -218,6 +219,14 @@ static void ReleaseAudio(void)
     else
 #endif
     {
+        // squelch closed (FM, FMC): the amp goes off before the AF and gain go back
+        // to RX, as AUDIO_PlayBeep does, so the change isn't heard
+        if (!gEnableSpeaker)
+        {
+            AUDIO_AudioPathOff();
+            SYSTEM_DelayMs(5);
+        }
+
         if (gRxVfo->Modulation == MODULATION_CW)
         {   // as cwapp's local sidetone release: clearing REG_70 in CW pops, so tone1
             // stays enabled with a zero frequency word
@@ -231,9 +240,6 @@ static void ReleaseAudio(void)
 
         // also puts RX's DAC gain back over the sidetone's
         RADIO_SetModulation(gRxVfo->Modulation);
-
-        if (!gEnableSpeaker)
-            AUDIO_AudioPathOff();
     }
 
 #ifdef ENABLE_VOX
