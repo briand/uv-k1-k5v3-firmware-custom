@@ -1448,6 +1448,18 @@ static void HandleVox(void)
 }
 #endif
 
+#ifdef ENABLE_CW_MODULATOR
+static bool s_boot_monitor_triggered;
+
+// The boot trigger in APP_Update has yet to open the CW/SSB monitor. True only
+// until the next APP_Update pass, which opens it.
+bool APP_BootMonitorPending(void)
+{
+    return !s_boot_monitor_triggered && gMonitor &&
+        gCurrentFunction != FUNCTION_MONITOR && !gReducedService;
+}
+#endif
+
 void APP_Update(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -2086,14 +2098,10 @@ void APP_TimeSlice10ms(void)
     // We wait until after the display has drawn (we are past GUI_DisplayScreen)
     // to avoid the lockup glitch that occurred when calling this before the
     // main loop.  The static flag ensures this fires exactly once per power-on.
+    if (APP_BootMonitorPending())
     {
-        static bool s_boot_monitor_triggered = false;
-        if (!s_boot_monitor_triggered && gMonitor &&
-            gCurrentFunction != FUNCTION_MONITOR && !gReducedService)
-        {
-            s_boot_monitor_triggered = true;
-            ACTION_Monitor();
-        }
+        s_boot_monitor_triggered = true;
+        ACTION_Monitor();
     }
 #endif
 

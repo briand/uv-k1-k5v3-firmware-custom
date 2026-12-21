@@ -33,6 +33,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "app/app.h"
 #include "app/cwapp.h"
 #include "app/cwenunciate.h"
 #include "app/cwkeyer.h"
@@ -346,7 +347,9 @@ static bool KeyWorkPending(void)
         || gRequestSaveVFO
         || gRequestDisplayScreen != DISPLAY_INVALID
         || (s_source == SOURCE_MENU && gUpdateDisplay)
-        || CW_LocalSidetoneHeld();          // the keyer's hang time still holds the path
+        || CW_LocalSidetoneHeld()           // the keyer's hang time still holds the path
+        || APP_BootMonitorPending();        // CW/SSB at power on: the monitor opening
+                                            // under a message pops (blind boot's RRR)
 }
 
 static bool BeginPlayback(void)
