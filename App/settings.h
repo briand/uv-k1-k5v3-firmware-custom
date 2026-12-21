@@ -145,11 +145,34 @@ typedef enum CW_IambicMode_t CW_IambicMode_t;
 // Number of CW settings bytes (EEPROM_Config_t CW_SETTINGS). The layout is the
 // same on every CW build: FMC's byte is always reserved, even with FMC off, so
 // turning FMC on or off never moves a setting.
-#define CW_SETTINGS_SIZE          15
+#define CW_SETTINGS_SIZE          20
 
 // Copy practice effective speed (Farnsworth): the slowest the gaps between
 // characters can stretch to. It always stays below the keyer speed.
 #define CW_FARNSWORTH_WPM_MIN     5
+
+// Code practice band noise level: the BK4819's AF DAC gain for receive audio,
+// about 2 dB a step, shown as 1-16
+#define CW_PRACTICE_NOISE_LEVEL_MAX     15
+#define CW_PRACTICE_NOISE_LEVEL_DEFAULT 15
+
+// QSO drill difficulty: how the stations it puts on the air speak (see cpoqso.c)
+enum {
+	CW_QSO_EASY = 0,
+	CW_QSO_MEDIUM,
+	CW_QSO_HARD,
+	CW_QSO_DIFFICULTIES,
+};
+
+// QSO drill pile-up: the most stations that call you at once, one per synthesizer voice
+#define CW_QSO_PILE_MAX     4
+#define CW_QSO_PILE_DEFAULT 2
+
+// Practice callsigns' greatest length. The drills' calls run 4 to 6 characters, so 6
+// (the default) is no limit, and 7 adds portable calls such as K7ABC/P and W1AB/7.
+#define CW_CALL_LEN_MIN     4
+#define CW_CALL_LEN_MAX     7
+#define CW_CALL_LEN_DEFAULT 6
 
 #endif
 
@@ -481,6 +504,11 @@ typedef struct {
 			uint8_t CW_DISPLAY_DURATION;      // CW decode line timeout, CW_DISPLAY_*
 			uint8_t CW_USB_GROUNDED;          // CWgnd: USB port ground tied to radio ground, skip pin precharge
 			uint8_t FMC_HANG_10MS;            // FMC hang time in 10 ms units (kept, unused, without FMC)
+			uint8_t CW_PRACTICE_NOISE;        // code practice plays live receive audio under the sidetone
+			uint8_t CW_PRACTICE_NOISE_LEVEL;  // its AF DAC gain, 0-15
+			uint8_t CW_QSO_DIFFICULTY;        // QSO drill, CW_QSO_EASY to CW_QSO_HARD
+			uint8_t CW_QSO_PILE;              // QSO drill, most callers at once, 1 to CW_QSO_PILE_MAX
+			uint8_t CW_CALL_LEN;              // practice callsigns, at most this long, CW_CALL_LEN_MIN to _MAX
 		};
 		uint8_t CW_SETTINGS[CW_SETTINGS_SIZE];
 	};
@@ -580,7 +608,7 @@ void SETTINGS_UpdateChannel(uint16_t channel, const VFO_Info_t *pVFO, bool keep)
 //   +6  reserved (2)
 //   +8  CW settings, CW_SETTINGS_SIZE bytes (v1.x packed them into 8 at 0xA140);
 //       +22 is FMC_HANG_10MS, reserved on every CW build even with FMC off
-//   +23 reserved for new gEeprom values (41)
+//   +28 reserved for new gEeprom values (36)
 #define CW_BLOCK_ADDR          0x00A200
 #define CW_BLOCK_SIZE          0x40
 #define CW_BLOCK_HDR_SIZE      8

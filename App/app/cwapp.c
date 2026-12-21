@@ -80,6 +80,28 @@ bool CW_LocalSidetoneHeld(void)
 	return s_local_sidetone_held;
 }
 
+// The local sidetone's tone, always on the BK4819's tone generator. Practice hears of
+// it too, to drop its stations and band noise out from under your sending.
+static void LocalToneOn(bool cue)
+{
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	CPO_Sidetone(true, cue);
+#endif
+	// gain before ALAM, so the tone path never opens at RX's DAC gain
+	CW_ApplySidetoneGain();
+	BK4819_SetAF(BK4819_AF_ALAM);
+	BK4819_SetScrambleFrequencyControlWord(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
+}
+
+static void LocalToneOff(void)
+{
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+	CPO_Sidetone(false, false);
+#endif
+	// ALAM and the sidetone gain stay until the hang time passes (CPO keeps them)
+	BK4819_SetScrambleFrequencyControlWord(0);
+}
+
 #ifdef ENABLE_FEAT_NR7Y_FMC
 // FMC keying. The transmitter is FM's, carrier and PA up for the whole transmission;
 // keying only moves Tone1 between the CW pitch and 0 Hz. FM receivers and repeaters
@@ -351,8 +373,57 @@ static void EndTx(bool quietReturn)
     }
 }
 
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+// Practice's way back from the sidetone to its band noise: the same ramps, with the
+// switch to receive audio at the bottom, up to the noise's own level
+static uint8_t s_noiseGain;
+
+void CW_RampToNoise(uint8_t gain)
+{
+    s_noiseGain = gain;
+    s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+    s_lastGain = s_startGain;
+    s_rampStart = millis();
+    s_ramp = RAMP_DOWN;
+}
+
+void CW_RampStop(void)
+{
+    s_ramp = RAMP_IDLE;
+}
+
+static void UpdateNoiseReturn(void)
+{
+    const uint32_t ms = millis_since(s_rampStart);
+
+    if (s_ramp == RAMP_DOWN) {
+        if (ms < CW_RAMP_MS) {
+            SetRampGain((s_startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
+            return;
+        }
+        SetRampGain(0);
+        BK4819_SetAF(BK4819_AF_BASEBAND2);
+        s_rampStart = millis();
+        s_ramp = RAMP_UP;
+    } else if (s_ramp == RAMP_UP) {
+        if (ms >= CW_SETTLE_MS + CW_RAMP_MS) {
+            SetRampGain(s_noiseGain);
+            s_ramp = RAMP_IDLE;
+        } else if (ms > CW_SETTLE_MS) {
+            SetRampGain(s_noiseGain * (ms - CW_SETTLE_MS) / CW_RAMP_MS);
+        }
+    }
+}
+#endif
+
 static void UpdateRxReturn(void)
 {
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+    if (gCW_CpoActive) {
+        UpdateNoiseReturn();
+        return;
+    }
+#endif
     if (gCW_State == CW_SUSPENDED) {
         if (millis_since(gCW_SuspendCounter_1ms) < gEeprom.CW_HANG_10MS * 10u)
             return;
@@ -527,6 +598,11 @@ void CW_AppUpdate(void)
 	if (action == CW_ACTION_CARRIER_ON && !cue) {
 		CW_Popup_OnKeying();
 		CW_RIT_OnKeying();
+#ifdef ENABLE_CODE_PRACTICE
+		// a practice popup closes for your keying, not the copy drill playing its call
+		if (!fromPlayback)
+			CPO_OnKeying();
+#endif
 	}
 
 	// Playback started timing this element before the TX/sidetone setup below ran;
@@ -562,10 +638,7 @@ void CW_AppUpdate(void)
 					SYSTEM_DelayMs(10);
 				}
 				BACKLIGHT_TurnOn();
-				// gain before ALAM, so the tone path never opens at RX's DAC gain
-				CW_ApplySidetoneGain();
-				BK4819_SetAF(BK4819_AF_ALAM);
-				BK4819_SetScrambleFrequencyControlWord(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
+				LocalToneOn(cue);
 				#ifdef ENABLE_FLASHLIGHT
 				if (gCW_FlashlightSending) {
 					GPIO_SetOutputPin(GPIO_PIN_FLASHLIGHT);
@@ -582,8 +655,7 @@ void CW_AppUpdate(void)
 					break;
 				// fall through
 			case CW_ACTION_CARRIER_OFF:
-				// ALAM and the sidetone gain stay until the hang time passes (CPO keeps them)
-				BK4819_SetScrambleFrequencyControlWord(0);
+				LocalToneOff();
 				#ifdef ENABLE_FLASHLIGHT
 				if (gCW_FlashlightSending) {
 					GPIO_ResetOutputPin(GPIO_PIN_FLASHLIGHT);

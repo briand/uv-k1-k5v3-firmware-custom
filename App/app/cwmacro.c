@@ -510,7 +510,7 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 					CW_AddToTxDisplay(ch, s_encoder_space_pending);
 				}
 #ifdef ENABLE_CODE_PRACTICE
-				CPO_Call_OnChar(ch);   // no-op unless the callsign drill is running
+				CPO_OnChar(ch, s_encoder_space_pending);   // no-op unless a drill is running
 #endif
 			}
 #ifdef ENABLE_CODE_PRACTICE
@@ -519,7 +519,7 @@ void CW_EncoderProcessElement(CW_ElementType_t element)
 				// elements (a held paddle), is dropped everywhere else. Practice shows it so a
 				// fumble can't pass unseen, and the callsign drill scores it as a miss.
 				CW_AddToTxDisplay(CW_CHAR_UNKNOWN, s_encoder_space_pending);
-				CPO_Call_OnChar(CW_CHAR_UNKNOWN);
+				CPO_OnChar(CW_CHAR_UNKNOWN, s_encoder_space_pending);
 			}
 #endif
 			
@@ -616,9 +616,10 @@ void CW_AddToTxDisplay(char ch, bool hasSpace)
 #endif
 	
 #ifdef ENABLE_CODE_PRACTICE
-	// The callsign drill scores characters only, and a space would push the keyed
-	// line out of line with the callsign above it
-	if (gCW_CpoActive && gCW_CpoCallMode != CPO_CALL_MODE_OFF)
+	// The callsign drills score characters only, and a space would push the keyed
+	// line out of line with the callsign above it. Plain practice and the QSO drill
+	// show spaces.
+	if (gCW_CpoActive && CPO_Call_IsDrill())
 		hasSpace = false;
 #endif
 

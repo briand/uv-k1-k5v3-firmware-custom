@@ -81,11 +81,16 @@ static const CW_SettingLimits_t s_cw_settings_limits[CW_SETTINGS_SIZE] = {
     { 0, CW_DISPLAY_COUNT - 1, CW_DISPLAY_1S },                          // CW_DISPLAY_DURATION
     { 0, 1, 0 },                                                         // CW_USB_GROUNDED
     { FMC_HANG_10MS_MIN, FMC_HANG_10MS_MAX, FMC_HANG_10MS_DEFAULT },     // FMC_HANG_10MS
+    { 0, 1, 0 },                                                         // CW_PRACTICE_NOISE
+    { 0, CW_PRACTICE_NOISE_LEVEL_MAX, CW_PRACTICE_NOISE_LEVEL_DEFAULT }, // CW_PRACTICE_NOISE_LEVEL
+    { 0, CW_QSO_DIFFICULTIES - 1, CW_QSO_EASY },                         // CW_QSO_DIFFICULTY
+    { 1, CW_QSO_PILE_MAX, CW_QSO_PILE_DEFAULT },                         // CW_QSO_PILE
+    { CW_CALL_LEN_MIN, CW_CALL_LEN_MAX, CW_CALL_LEN_DEFAULT },           // CW_CALL_LEN
 };
 
 uint8_t gCW_KeyInputMenuSaved;
 
-_Static_assert(offsetof(EEPROM_Config_t, FMC_HANG_10MS) - offsetof(EEPROM_Config_t, CW_SETTINGS)
+_Static_assert(offsetof(EEPROM_Config_t, CW_CALL_LEN) - offsetof(EEPROM_Config_t, CW_SETTINGS)
                == CW_SETTINGS_SIZE - 1, "CW settings fields don't match CW_SETTINGS_SIZE");
 #endif
 
@@ -1094,7 +1099,7 @@ void SETTINGS_SaveVfoIndices(void)
 
 void SETTINGS_SaveVfoIndicesFlush(void)
 {
-    if (gScheduleVfoSave) {
+    if (gScheduleVfoSave && !PY25Q16_CacheLent()) {   // kept for when the cache is back
         gScheduleVfoSave = false;
         
         if (gVfoStateChanged) {

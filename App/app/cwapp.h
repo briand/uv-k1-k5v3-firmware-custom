@@ -48,6 +48,13 @@ bool CW_ReturningToRx(void);
 // element until the hang time passes with the key up.
 bool CW_LocalSidetoneHeld(void);
 
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+// Practice: ramp from the sidetone back to the band noise at this AF DAC gain, without
+// blocking. A new element cuts it short.
+void CW_RampToNoise(uint8_t gain);
+void CW_RampStop(void);
+#endif
+
 // Called from the 10ms timeslice to perform CW-related periodic updates
 // (macro recording state, playback indicator deadline, TX display holdoff).
 void CW_TimeSlice10ms(void);

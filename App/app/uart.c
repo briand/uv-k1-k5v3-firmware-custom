@@ -34,6 +34,7 @@
 #include "driver/crc.h"
 #include "driver/eeprom.h"
 #include "driver/gpio.h"
+#include "driver/py25q16.h"
 
 #if defined(ENABLE_UART)
 #include "driver/uart.h"
@@ -50,9 +51,6 @@
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     #include "driver/mb_flash.h"
-    #ifdef ENABLE_FEAT_F4HWN_EXT_FLASH_RW
-        #include "driver/py25q16.h"
-    #endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
@@ -909,6 +907,11 @@ static uint32_t mb_port_timestamp(uint32_t Port)
 void UART_HandleCommand(uint32_t Port)
 {
     UART_Command_t *pUART_Command;
+
+    // Code practice has the sector cache, so nothing can be written: no answer at all,
+    // rather than one that says it was
+    if (PY25Q16_CacheLent())
+        return;
 
     if (0) {}
 #if defined(ENABLE_UART)
