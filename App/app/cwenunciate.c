@@ -24,7 +24,7 @@
 // No power save handling: a key press leaves power save before it acts, and
 // APP_Update doesn't start it while a message is busy (CW_EnunciateIsBusy).
 //
-// The audio setup is kept from one message to the next (s_owns_audio), so
+// The audio setup is kept from one message to the next (s_en.owns_audio), so
 // scrolling through the menu doesn't hand the audio back to RX, with its pop,
 // between announcements. RX gets it back when a message ends with no other
 // waiting.
@@ -63,28 +63,31 @@
 #define TEXT_SIZE 40
 
 typedef enum {
-    SOURCE_TEXT,  // s_text already holds the message
+    SOURCE_TEXT,  // s_en.text already holds the message
     SOURCE_MENU,  // the menu position, read when the message starts
     SOURCE_MAIN,  // the main screen's selected VFO, read when the message starts
 } Source_t;
 
-static char     s_text[TEXT_SIZE];  // Morse-able chars, ' ' = word gap
-static uint8_t  s_text_len;
-static uint8_t  s_text_pos;
-static Source_t s_source;
-
-static bool     s_pending;          // a message waits to start
-static bool     s_playing;
-static bool     s_owns_audio;       // ALAM and the sidetone gain are set up for us
-static uint16_t s_saved_reg71;      // REG_71 doubles as the scrambler setting
-
-static bool     s_tone_on;
-static uint32_t s_phase_start;      // millis when the current element or gap began
-static uint16_t s_phase_ms;         // length of the current element or gap
-static uint16_t s_dit_ms;
-static uint8_t  s_pattern;          // current char's Morse pattern (LSB first, 1 = dah)
-static uint8_t  s_len;              // number of elements in the current char
-static uint8_t  s_elem;             // current element within the char
+// Zero-initialized, in one struct so each function reaches it from a single base
+// address (as the other CW files do). Byte fields first: Thumb-1 byte loads only
+// reach 31 bytes past the base.
+static struct {
+    uint8_t  text_len;
+    uint8_t  text_pos;
+    uint8_t  source;             // Source_t
+    bool     pending;            // a message waits to start
+    bool     playing;
+    bool     owns_audio;         // ALAM and the sidetone gain are set up for us
+    bool     tone_on;
+    uint8_t  pattern;            // current char's Morse pattern (LSB first, 1 = dah)
+    uint8_t  len;                // number of elements in the current char
+    uint8_t  elem;               // current element within the char
+    uint16_t saved_reg71;        // REG_71 doubles as the scrambler setting
+    uint16_t phase_ms;           // length of the current element or gap
+    uint16_t dit_ms;
+    uint32_t phase_start;        // millis when the current element or gap began
+    char     text[TEXT_SIZE];    // Morse-able chars, ' ' = word gap
+} s_en;
 
 // Fold to upper case (the Morse table has none) and turn every run of chars
 // Morse can't send (spaces, newlines, units symbols...) into one word gap, so
@@ -93,9 +96,9 @@ static void LoadText(const char *pText)
 {
     bool gap = false;
 
-    s_text_len = 0;
+    s_en.text_len = 0;
 
-    for (; *pText && s_text_len < TEXT_SIZE; pText++)
+    for (; *pText && s_en.text_len < TEXT_SIZE; pText++)
     {
         uint8_t pattern, length;
         char    ch = *pText;
@@ -105,18 +108,18 @@ static void LoadText(const char *pText)
 
         if (!CW_GetMorseForChar(ch, &pattern, &length))
         {
-            gap = s_text_len > 0;
+            gap = s_en.text_len > 0;
             continue;
         }
 
         if (gap)
         {
-            if (s_text_len + 1 >= TEXT_SIZE)
+            if (s_en.text_len + 1 >= TEXT_SIZE)
                 break;
-            s_text[s_text_len++] = ' ';
+            s_en.text[s_en.text_len++] = ' ';
         }
         gap = false;
-        s_text[s_text_len++] = ch;
+        s_en.text[s_en.text_len++] = ch;
     }
 }
 
@@ -168,16 +171,16 @@ static void MainText(char *pText)
 // change may have rewritten some of it since.
 static void SetupAudio(void)
 {
-    if (!s_owns_audio)
+    if (!s_en.owns_audio)
     {
-        s_saved_reg71 = BK4819_ReadRegister(BK4819_REG_71);
+        s_en.saved_reg71 = BK4819_ReadRegister(BK4819_REG_71);
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
         if (gFmRadioMode)
             BK1080_Mute(true);
 #endif
 
-        s_owns_audio = true;
+        s_en.owns_audio = true;
     }
 
     BK4819_SetScrambleFrequencyControlWord(0);
@@ -200,10 +203,10 @@ static void SetupAudio(void)
 // Give the audio path back to RX
 static void ReleaseAudio(void)
 {
-    if (!s_owns_audio)
+    if (!s_en.owns_audio)
         return;
 
-    s_owns_audio = false;
+    s_en.owns_audio = false;
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     if (gFmRadioMode)
@@ -235,7 +238,7 @@ static void ReleaseAudio(void)
         else
         {
             BK4819_WriteRegister(BK4819_REG_70, 0);
-            BK4819_WriteRegister(BK4819_REG_71, s_saved_reg71);
+            BK4819_WriteRegister(BK4819_REG_71, s_en.saved_reg71);
         }
 
         // also puts RX's DAC gain back over the sidetone's
@@ -250,7 +253,7 @@ static void ReleaseAudio(void)
 static void ToneOff(void)
 {
     BK4819_SetScrambleFrequencyControlWord(0);
-    s_tone_on = false;
+    s_en.tone_on = false;
 }
 
 static void ToneOn(void)
@@ -258,7 +261,7 @@ static void ToneOn(void)
     // re-assert the path: a squelch close or a beep may have turned some of it off
     SetupAudio();
     BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
-    s_tone_on = true;
+    s_en.tone_on = true;
 }
 
 // The keyer, macro playback or code practice keyed: they own the audio path now,
@@ -266,13 +269,13 @@ static void ToneOn(void)
 static void Drop(void)
 {
 #ifdef ENABLE_FMRADIO_EMBEDDED
-    if (s_owns_audio && gFmRadioMode)
+    if (s_en.owns_audio && gFmRadioMode)
         BK1080_Mute(false);
 #endif
-    s_owns_audio = false;
-    s_pending    = false;
-    s_playing    = false;
-    s_tone_on    = false;
+    s_en.owns_audio = false;
+    s_en.pending    = false;
+    s_en.playing    = false;
+    s_en.tone_on    = false;
 }
 
 static bool KeyerBusy(void)
@@ -286,12 +289,12 @@ static void Request(Source_t source)
         return;
 
     // replaces one still playing; the audio setup stays for the new one
-    if (s_tone_on)
+    if (s_en.tone_on)
         ToneOff();
 
-    s_source  = source;
-    s_playing = false;
-    s_pending = true;
+    s_en.source  = source;
+    s_en.playing = false;
+    s_en.pending = true;
 }
 
 void CW_Enunciate(const char *pText)
@@ -321,25 +324,25 @@ void CW_EnunciateRead(void)
 
 void CW_EnunciateStop(void)
 {
-    s_pending = false;
-    s_playing = false;
-    s_tone_on = false;
+    s_en.pending = false;
+    s_en.playing = false;
+    s_en.tone_on = false;
     ReleaseAudio();
 }
 
 bool CW_EnunciateIsPlaying(void)
 {
-    return s_playing;
+    return s_en.playing;
 }
 
 bool CW_EnunciateOwnsAudio(void)
 {
-    return s_owns_audio;
+    return s_en.owns_audio;
 }
 
 bool CW_EnunciateIsBusy(void)
 {
-    return s_pending || s_playing || s_owns_audio;
+    return s_en.pending || s_en.playing || s_en.owns_audio;
 }
 
 // Whether anything the key press set off is still to happen. Each of these
@@ -352,7 +355,7 @@ static bool KeyWorkPending(void)
         || gRequestSaveChannel
         || gRequestSaveVFO
         || gRequestDisplayScreen != DISPLAY_INVALID
-        || (s_source == SOURCE_MENU && gUpdateDisplay)
+        || (s_en.source == SOURCE_MENU && gUpdateDisplay)
         || CW_LocalSidetoneHeld()           // the keyer's hang time still holds the path
         || APP_BootMonitorPending();        // CW/SSB at power on: the monitor opening
                                             // under a message pops (blind boot's RRR)
@@ -362,7 +365,7 @@ static bool BeginPlayback(void)
 {
     char text[TEXT_SIZE];
 
-    switch (s_source)
+    switch (s_en.source)
     {
         case SOURCE_MENU:
             if (gScreenToDisplay != DISPLAY_MENU)
@@ -382,25 +385,25 @@ static bool BeginPlayback(void)
             break;
     }
 
-    if (s_text_len == 0)
+    if (s_en.text_len == 0)
         return false;
 
     SetupAudio();
 
-    s_dit_ms      = 1200U / gEeprom.CW_KEY_WPM;  // PARIS: 50 dits per word
-    s_text_pos    = 0;
-    s_tone_on     = false;
-    s_len         = 0;
-    s_elem        = 0;
+    s_en.dit_ms      = 1200U / gEeprom.CW_KEY_WPM;  // PARIS: 50 dits per word
+    s_en.text_pos    = 0;
+    s_en.tone_on     = false;
+    s_en.len         = 0;
+    s_en.elem        = 0;
     // a short lead-in, so the first element isn't clipped as the amp comes up
-    s_phase_ms    = s_dit_ms;
-    s_phase_start = millis();
+    s_en.phase_ms    = s_en.dit_ms;
+    s_en.phase_start = millis();
     return true;
 }
 
 void CW_EnunciateUpdate(void)
 {
-    if (!s_pending && !s_playing)
+    if (!s_en.pending && !s_en.playing)
         return;
 
     if (gCurrentFunction == FUNCTION_TRANSMIT || gPttIsPressed)
@@ -415,12 +418,12 @@ void CW_EnunciateUpdate(void)
         return;
     }
 
-    if (s_pending)
+    if (s_en.pending)
     {
         if (KeyWorkPending())
             return;
 
-        s_pending = false;
+        s_en.pending = false;
 
         if (!BeginPlayback())
         {
@@ -428,49 +431,49 @@ void CW_EnunciateUpdate(void)
             return;
         }
 
-        s_playing = true;
+        s_en.playing = true;
     }
 
-    if (millis_since(s_phase_start) < s_phase_ms)
+    if (millis_since(s_en.phase_start) < s_en.phase_ms)
         return;
 
-    s_phase_start = millis();
+    s_en.phase_start = millis();
 
-    if (s_tone_on)
+    if (s_en.tone_on)
     {   // element done: 1 dit gap within a char, 3 after its last element
         ToneOff();
-        s_phase_ms = (++s_elem < s_len) ? s_dit_ms : 3U * s_dit_ms;
+        s_en.phase_ms = (++s_en.elem < s_en.len) ? s_en.dit_ms : 3U * s_en.dit_ms;
         return;
     }
 
-    if (s_elem >= s_len)
+    if (s_en.elem >= s_en.len)
     {   // between chars: fetch the next one
-        if (s_text_pos >= s_text_len)
+        if (s_en.text_pos >= s_en.text_len)
         {
             CW_EnunciateStop();
             return;
         }
 
-        const char ch = s_text[s_text_pos++];
-        s_elem = 0;
-        s_len  = 0;
+        const char ch = s_en.text[s_en.text_pos++];
+        s_en.elem = 0;
+        s_en.len  = 0;
 
         if (ch == ' ')
         {   // word gap: 7 dits including the char gap already spent
-            s_phase_ms = 4U * s_dit_ms;
+            s_en.phase_ms = 4U * s_en.dit_ms;
             return;
         }
 
-        if (!CW_GetMorseForChar(ch, &s_pattern, &s_len) || s_len == 0)
+        if (!CW_GetMorseForChar(ch, &s_en.pattern, &s_en.len) || s_en.len == 0)
         {
-            s_len      = 0;
-            s_phase_ms = 0;
+            s_en.len      = 0;
+            s_en.phase_ms = 0;
             return;
         }
     }
 
     ToneOn();
     // elements past bit 7 are dits (CW_GetMorseForChar)
-    const bool dah = s_elem < 8 && ((s_pattern >> s_elem) & 1U);
-    s_phase_ms = dah ? 3U * s_dit_ms : s_dit_ms;
+    const bool dah = s_en.elem < 8 && ((s_en.pattern >> s_en.elem) & 1U);
+    s_en.phase_ms = dah ? 3U * s_en.dit_ms : s_en.dit_ms;
 }
