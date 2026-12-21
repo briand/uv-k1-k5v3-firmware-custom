@@ -54,9 +54,35 @@
 // like break-in's suspend. Giving it back after every element swung the DAC gain
 // between the sidetone's and RX's on each edge, which popped and let RX in between
 // elements.
-static bool     s_local_sidetone_held;  // ALAM and the sidetone gain own the audio path
-static bool     s_local_keyed;          // tone on
-static uint32_t s_local_key_up_ms;      // when the tone last went off
+// Sidetone, FMC and RX-return state, in one zero-initialized struct so the
+// tick reaches it from a single base address. Byte fields first: Thumb-1 byte
+// loads only reach 31 bytes past the base.
+static struct {
+    bool     local_sidetone_held;  // ALAM and the sidetone gain own the audio path
+    bool     local_keyed;          // tone on
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    bool     fmc_wake;             // TX up for the wake press: keying isn't heard yet
+    bool     fmc_tone;             // tone on
+    bool     fmc_leadin;           // playback is waiting out its lead-in
+    uint8_t  fmc_cue;              // 0 off, 1 first note, 2 second note
+    bool     fmc_cue_falling;      // the end-of-TX cue, high note first
+    bool     fmc_ending;           // hang ran out: TX drops when the falling cue is done
+#endif
+    bool     returningToRx;
+    enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP, RAMP_SETTLE } ramp;
+    uint8_t  startGain;
+    uint8_t  lastGain;
+#ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
+    uint8_t  noiseGain;
+#endif
+    uint32_t local_key_up_ms;      // when the tone last went off
+#ifdef ENABLE_FEAT_NR7Y_FMC
+    uint32_t fmc_up_ms;            // wake press: when its keys were last seen down
+    uint32_t fmc_leadin_ms;        // when the lead-in started
+    uint32_t fmc_cue_ms;           // when the current note started
+#endif
+    uint32_t rampStart;
+} s_app;
 
 // Holdoff to load when keying stops, from the CWdisp setting
 static uint16_t TxDisplayHoldoff(void)
@@ -71,18 +97,18 @@ static uint16_t TxDisplayHoldoff(void)
 
 static void LocalSidetoneRelease(void)
 {
-	s_local_sidetone_held = false;
+	s_app.local_sidetone_held = false;
 	RADIO_SetModulation(gRxVfo->Modulation);  // also puts RX's DAC gain (0xF) back
 }
 
 bool CW_LocalSidetoneHeld(void)
 {
-	return s_local_sidetone_held;
+	return s_app.local_sidetone_held;
 }
 
 bool CW_LocalSidetoneKeyed(void)
 {
-	return s_local_keyed;
+	return s_app.local_keyed;
 }
 
 // The local sidetone's tone, always on the BK4819's tone generator. Practice hears of
@@ -116,12 +142,6 @@ static void LocalToneOff(void)
 #define FMC_LEADIN_MS  400
 #define FMC_WAKE_RELEASE_MS  20   // keys up this long ends the wake press (contact bounce)
 
-static bool     s_fmc_wake;           // TX up for the wake press: keying isn't heard yet
-static bool     s_fmc_tone;           // tone on
-static bool     s_fmc_leadin;         // playback is waiting out its lead-in
-static uint32_t s_fmc_up_ms;          // wake press: when its keys were last seen down
-static uint32_t s_fmc_leadin_ms;      // when the lead-in started
-
 // TX cues: a short rising two-note "ba-doop" on the wake press, telling the operator
 // TX is up but nothing is being sent yet, and the same notes falling once the hang
 // time runs out, just before TX drops. They play on the sidetone's tone generator,
@@ -138,16 +158,11 @@ bool gFMC_TxCues = true;
 #define FMC_CUE_RATIO_DEN    2      // 126/100 is a major third (2^(1/3))
 #define FMC_CUE_HIGH_HZ      (FMC_CUE_LOW_HZ * FMC_CUE_RATIO_NUM / FMC_CUE_RATIO_DEN)
 
-static uint8_t  s_fmc_cue;            // 0 off, 1 first note, 2 second note
-static bool     s_fmc_cue_falling;    // the end-of-TX cue, high note first
-static uint32_t s_fmc_cue_ms;         // when the current note started
-static bool     s_fmc_ending;         // hang ran out: TX drops when the falling cue is done
-
 static void FmcCueStop(void)
 {
-	if (!s_fmc_cue)
+	if (!s_app.fmc_cue)
 		return;
-	s_fmc_cue = 0;
+	s_app.fmc_cue = 0;
 	BK4819_SetScrambleFrequencyControlWord(0);  // silent before the TX audio opens again
 	BK4819_ExitTxMute();
 }
@@ -158,22 +173,22 @@ static void FmcCueStart(bool falling)
 		return;
 	BK4819_EnterTxMute();
 	BK4819_SetScrambleFrequencyControlWord(falling ? FMC_CUE_HIGH_HZ : FMC_CUE_LOW_HZ);
-	s_fmc_cue_falling = falling;
-	s_fmc_cue = 1;
-	s_fmc_cue_ms = millis();
+	s_app.fmc_cue_falling = falling;
+	s_app.fmc_cue = 1;
+	s_app.fmc_cue_ms = millis();
 }
 
 static void FmcCueTick(void)
 {
-	const uint32_t note1_ms = FMC_CUE_NOTE1_MS + (s_fmc_cue_falling ? 0 : FMC_CUE_TX_START_MS);
+	const uint32_t note1_ms = FMC_CUE_NOTE1_MS + (s_app.fmc_cue_falling ? 0 : FMC_CUE_TX_START_MS);
 
-	if (s_fmc_cue == 1 && millis_since(s_fmc_cue_ms) >= note1_ms) {
+	if (s_app.fmc_cue == 1 && millis_since(s_app.fmc_cue_ms) >= note1_ms) {
 		BK4819_SetScrambleFrequencyControlWord(
-			s_fmc_cue_falling ? FMC_CUE_LOW_HZ : FMC_CUE_HIGH_HZ);
-		s_fmc_cue = 2;
-		s_fmc_cue_ms = millis();
+			s_app.fmc_cue_falling ? FMC_CUE_LOW_HZ : FMC_CUE_HIGH_HZ);
+		s_app.fmc_cue = 2;
+		s_app.fmc_cue_ms = millis();
 	}
-	else if (s_fmc_cue == 2 && millis_since(s_fmc_cue_ms) >= FMC_CUE_NOTE2_MS) {
+	else if (s_app.fmc_cue == 2 && millis_since(s_app.fmc_cue_ms) >= FMC_CUE_NOTE2_MS) {
 		FmcCueStop();
 	}
 }
@@ -181,10 +196,10 @@ static void FmcCueTick(void)
 static void FmcReset(void)
 {
 	FmcCueStop();
-	s_fmc_wake = false;
-	s_fmc_tone = false;
-	s_fmc_leadin = false;
-	s_fmc_ending = false;
+	s_app.fmc_wake = false;
+	s_app.fmc_tone = false;
+	s_app.fmc_leadin = false;
+	s_app.fmc_ending = false;
 }
 
 // Key FM TX up silently. False if TX was refused (TX DISABLE, BAT LOW, ...).
@@ -240,11 +255,11 @@ static void FmcEndTx(void)
 static CW_Action_t FmcWakePoll(void)
 {
 	if (CW_KeyerAnyKeyDown()) {
-		s_fmc_up_ms = millis();
+		s_app.fmc_up_ms = millis();
 		return CW_ACTION_CARRIER_HOLD_ON;
 	}
-	if (millis_since(s_fmc_up_ms) >= FMC_WAKE_RELEASE_MS) {
-		s_fmc_wake = false;
+	if (millis_since(s_app.fmc_up_ms) >= FMC_WAKE_RELEASE_MS) {
+		s_app.fmc_wake = false;
 		CW_KeyerResetRuntime();
 		gCW_SuspendCounter_1ms = millis();  // the hang counts from the release
 	}
@@ -264,25 +279,25 @@ static void FmcKeying(CW_Action_t action)
 					return;
 				// this press only keys TX up: the keyer forgets it (no element, no
 				// decode, no paddle memory) and sits out until it's released
-				s_fmc_wake = true;
-				s_fmc_up_ms = millis();
+				s_app.fmc_wake = true;
+				s_app.fmc_up_ms = millis();
 				CW_KeyerResetRuntime();
 				FmcCueStart(false);
 			}
-			if (s_fmc_wake || s_fmc_tone)
+			if (s_app.fmc_wake || s_app.fmc_tone)
 				return;
 			FmcCueStop();  // keying cuts either cue short
-			s_fmc_ending = false;  // and during the falling one, keeps TX up
+			s_app.fmc_ending = false;  // and during the falling one, keeps TX up
 			RADIO_FMC_Tone(true);
-			s_fmc_tone = true;
+			s_app.fmc_tone = true;
 			break;
 
 		case CW_ACTION_CARRIER_OFF:
 		case CW_ACTION_NONE:
 		default:
-			if (s_fmc_tone) {
+			if (s_app.fmc_tone) {
 				RADIO_FMC_Tone(false);
-				s_fmc_tone = false;
+				s_app.fmc_tone = false;
 				gCW_SuspendCounter_1ms = millis();  // the hang counts from the last key-up
 				gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
 			}
@@ -293,11 +308,10 @@ static void FmcKeying(CW_Action_t action)
 
 // Keep the amp biased and hold REG_48 at minimum while both RX setup
 // and monitor startup would otherwise change gain several times.
-static bool s_returningToRx;
 
 bool CW_ReturningToRx(void)
 {
-    return s_returningToRx;
+    return s_app.returningToRx;
 }
 
 // TIM2 runs at 1 kHz. Keep all BK4829 writes on the main loop, never
@@ -307,16 +321,12 @@ enum { CW_RAMP_MS = 5, CW_SETTLE_MS = 2, CW_RX_GAIN = 15 };
 // At the hang's end: the DAC fade, which ends with the hang, and the settle after
 // TX_DSP is cleared at DAC gain 0
 enum { CW_FADE_MS = 120, CW_TXDSP_SETTLE_MS = 30 };
-static enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP, RAMP_SETTLE } s_ramp;
-static uint32_t s_rampStart;
-static uint8_t s_startGain;
-static uint8_t s_lastGain;
 
 static void SetRampGain(uint8_t gain)
 {
-    if (gain != s_lastGain) {
+    if (gain != s_app.lastGain) {
         BK4819_SetAfDacGain(gain);
-        s_lastGain = gain;
+        s_app.lastGain = gain;
     }
 }
 
@@ -333,7 +343,7 @@ static bool CanRamp(void)
 
 static void EndTx(bool quietReturn)
 {
-    s_ramp = RAMP_IDLE;
+    s_app.ramp = RAMP_IDLE;
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
 	if (RADIO_IsFmc(gTxVfo->Modulation) && gCW_State != CW_INACTIVE)
@@ -343,7 +353,7 @@ static void EndTx(bool quietReturn)
 #endif
 
     if (quietReturn) {
-        s_returningToRx = true;
+        s_app.returningToRx = true;
         // We restore monitor below. APP_EndTransmission would also queue
         // another VFO setup with the speaker already back on.
         RADIO_SendEndOfTransmission();
@@ -375,50 +385,49 @@ static void EndTx(bool quietReturn)
         APP_StartListening(FUNCTION_MONITOR);
     }
     if (quietReturn) {
-        s_returningToRx = false;
-        s_rampStart = millis();
-        s_ramp = RAMP_UP;
+        s_app.returningToRx = false;
+        s_app.rampStart = millis();
+        s_app.ramp = RAMP_UP;
     }
 }
 
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 // Practice's way back from the sidetone to its band noise: the same ramps, with the
 // switch to receive audio at the bottom, up to the noise's own level
-static uint8_t s_noiseGain;
 
 void CW_RampToNoise(uint8_t gain)
 {
-    s_noiseGain = gain;
-    s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
-    s_lastGain = s_startGain;
-    s_rampStart = millis();
-    s_ramp = RAMP_DOWN;
+    s_app.noiseGain = gain;
+    s_app.startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+    s_app.lastGain = s_app.startGain;
+    s_app.rampStart = millis();
+    s_app.ramp = RAMP_DOWN;
 }
 
 void CW_RampStop(void)
 {
-    s_ramp = RAMP_IDLE;
+    s_app.ramp = RAMP_IDLE;
 }
 
 static void UpdateNoiseReturn(void)
 {
-    const uint32_t ms = millis_since(s_rampStart);
+    const uint32_t ms = millis_since(s_app.rampStart);
 
-    if (s_ramp == RAMP_DOWN) {
+    if (s_app.ramp == RAMP_DOWN) {
         if (ms < CW_RAMP_MS) {
-            SetRampGain((s_startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
+            SetRampGain((s_app.startGain * (CW_RAMP_MS - ms) + CW_RAMP_MS / 2) / CW_RAMP_MS);
             return;
         }
         SetRampGain(0);
         BK4819_SetAF(BK4819_AF_BASEBAND2);
-        s_rampStart = millis();
-        s_ramp = RAMP_UP;
-    } else if (s_ramp == RAMP_UP) {
+        s_app.rampStart = millis();
+        s_app.ramp = RAMP_UP;
+    } else if (s_app.ramp == RAMP_UP) {
         if (ms >= CW_SETTLE_MS + CW_RAMP_MS) {
-            SetRampGain(s_noiseGain);
-            s_ramp = RAMP_IDLE;
+            SetRampGain(s_app.noiseGain);
+            s_app.ramp = RAMP_IDLE;
         } else if (ms > CW_SETTLE_MS) {
-            SetRampGain(s_noiseGain * (ms - CW_SETTLE_MS) / CW_RAMP_MS);
+            SetRampGain(s_app.noiseGain * (ms - CW_SETTLE_MS) / CW_RAMP_MS);
         }
     }
 }
@@ -437,31 +446,31 @@ static void UpdateRxReturn(void)
         // on. Any step in the DAC gain moves that level, a click, so on every return,
         // whichever path follows, the DAC fades out in the hang's last part. Then
         // TX_DSP is cleared at gain 0 and given time to settle. A key-down in the
-        // fade or the settle resets s_ramp and resumes (RADIO_CW_BeginResume).
+        // fade or the settle resets s_app.ramp and resumes (RADIO_CW_BeginResume).
         const uint32_t hang = gEeprom.CW_HANG_10MS * 10u;
         const uint32_t fade = hang < CW_FADE_MS ? hang : CW_FADE_MS;
         const uint32_t ms   = millis_since(gCW_SuspendCounter_1ms);
 
-        if (s_ramp != RAMP_SETTLE) {
+        if (s_app.ramp != RAMP_SETTLE) {
             if (ms < hang - fade)
                 return;
-            if (s_ramp != RAMP_DOWN) {
-                s_startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
-                s_lastGain = s_startGain;
-                s_ramp = RAMP_DOWN;
+            if (s_app.ramp != RAMP_DOWN) {
+                s_app.startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+                s_app.lastGain = s_app.startGain;
+                s_app.ramp = RAMP_DOWN;
             }
             if (ms < hang) {
                 // linear, from the time left, so a late poll skips steps
-                SetRampGain((s_startGain * (hang - ms) + fade / 2) / fade);
+                SetRampGain((s_app.startGain * (hang - ms) + fade / 2) / fade);
                 return;
             }
             SetRampGain(0);
             BK4819_StopTxTone();
-            s_rampStart = millis();
-            s_ramp = RAMP_SETTLE;
+            s_app.rampStart = millis();
+            s_app.ramp = RAMP_SETTLE;
             return;
         }
-        if (millis_since(s_rampStart) < CW_TXDSP_SETTLE_MS)
+        if (millis_since(s_app.rampStart) < CW_TXDSP_SETTLE_MS)
             return;
 
         const bool quiet = CanRamp();
@@ -469,15 +478,15 @@ static void UpdateRxReturn(void)
         gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
         gPttIsPressed = false;
         EndTx(quiet);
-    } else if (s_ramp == RAMP_UP) {
-        if (gCW_State != CW_INACTIVE || !CanRamp() || !gMonitor || s_local_sidetone_held) {
-            s_ramp = RAMP_IDLE;
+    } else if (s_app.ramp == RAMP_UP) {
+        if (gCW_State != CW_INACTIVE || !CanRamp() || !gMonitor || s_app.local_sidetone_held) {
+            s_app.ramp = RAMP_IDLE;
             return;
         }
-        const uint32_t ms = millis_since(s_rampStart);
+        const uint32_t ms = millis_since(s_app.rampStart);
         if (ms >= CW_SETTLE_MS + CW_RAMP_MS) {
             SetRampGain(CW_RX_GAIN);
-            s_ramp = RAMP_IDLE;
+            s_app.ramp = RAMP_IDLE;
         } else if (ms > CW_SETTLE_MS) {
             SetRampGain(CW_RX_GAIN * (ms - CW_SETTLE_MS) / CW_RAMP_MS);
         }
@@ -517,13 +526,13 @@ void CW_SetBreakIn(bool on)
 
 void CW_OverlayEnter(void)
 {
-    s_ramp = RAMP_IDLE;
+    s_app.ramp = RAMP_IDLE;
 	CW_StopPlayback();
 	if (gCW_State != CW_INACTIVE) {
 		gPttIsPressed = false;
 		CW_EndTxNow();
 	}
-	if (s_local_sidetone_held)
+	if (s_app.local_sidetone_held)
 		LocalSidetoneRelease();
 	CW_KeyerReconfigure(false);
 }
@@ -557,11 +566,11 @@ void CW_AppUpdate(void)
 		{
 			CW_EndTxNow();
 		}
-		if (s_local_sidetone_held)
+		if (s_app.local_sidetone_held)
 		{
 			LocalSidetoneRelease();
 		}
-        s_ramp = RAMP_IDLE;
+        s_app.ramp = RAMP_IDLE;
         return;  // not in CW mode, nothing else to do
 	}
 
@@ -584,13 +593,13 @@ void CW_AppUpdate(void)
 					CW_StopPlayback();
 					return;
 				}
-				s_fmc_leadin = true;
-				s_fmc_leadin_ms = millis();
+				s_app.fmc_leadin = true;
+				s_app.fmc_leadin_ms = millis();
 			}
-			if (s_fmc_leadin) {
-				if (millis_since(s_fmc_leadin_ms) < FMC_LEADIN_MS)
+			if (s_app.fmc_leadin) {
+				if (millis_since(s_app.fmc_leadin_ms) < FMC_LEADIN_MS)
 					return;
-				s_fmc_leadin = false;
+				s_app.fmc_leadin = false;
 			}
 		}
 	}
@@ -601,7 +610,7 @@ void CW_AppUpdate(void)
 	const bool fromPlayback = gCW_PlaybackActive;
 	const bool cue          = CW_PlaybackIsCue();  // before polling: a paddle can stop it mid-element
 #ifdef ENABLE_FEAT_NR7Y_FMC
-	if (fmc && s_fmc_wake)
+	if (fmc && s_app.fmc_wake)
 		action = FmcWakePoll();
 	else
 #endif
@@ -650,9 +659,9 @@ void CW_AppUpdate(void)
 
     // A new element owns the DAC immediately. If TX is refused, finish
     // restoring RX gain instead of leaving a partially faded monitor.
-    const bool interruptedRx = s_ramp == RAMP_UP && action == CW_ACTION_CARRIER_ON;
+    const bool interruptedRx = s_app.ramp == RAMP_UP && action == CW_ACTION_CARRIER_ON;
     if (action == CW_ACTION_CARRIER_ON || action == CW_ACTION_CARRIER_HOLD_ON) {
-        s_ramp = RAMP_IDLE;
+        s_app.ramp = RAMP_IDLE;
     }
 
 	// ---- local-only sidetone path (no RF) ----
@@ -676,14 +685,14 @@ void CW_AppUpdate(void)
 					GPIO_SetOutputPin(GPIO_PIN_FLASHLIGHT);
 				}
 				#endif
-				s_local_sidetone_held = true;
-				s_local_keyed = true;
+				s_app.local_sidetone_held = true;
+				s_app.local_keyed = true;
 				gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
 			break;
 
 			case CW_ACTION_NONE:
 				// same as the RF path's suspend on NONE, e.g. a paddle stopping playback mid-element
-				if (!s_local_keyed)
+				if (!s_app.local_keyed)
 					break;
 				// fall through
 			case CW_ACTION_CARRIER_OFF:
@@ -693,8 +702,8 @@ void CW_AppUpdate(void)
 					GPIO_ResetOutputPin(GPIO_PIN_FLASHLIGHT);
 				}
 				#endif
-				s_local_keyed = false;
-				s_local_key_up_ms = millis();
+				s_app.local_keyed = false;
+				s_app.local_key_up_ms = millis();
 				gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
 			break;
 
@@ -792,30 +801,30 @@ void CW_AppUpdate(void)
 	}
 
 	// ---- local sidetone hang timeout → back to RX ----
-	if (s_local_sidetone_held)
+	if (s_app.local_sidetone_held)
 	{
 		if (gCW_State != CW_INACTIVE
 #ifdef ENABLE_CODE_PRACTICE
 			|| gCW_CpoActive
 #endif
 			) {
-			s_local_sidetone_held = false;  // TX or CPO owns the audio path now
+			s_app.local_sidetone_held = false;  // TX or CPO owns the audio path now
 		}
-		else if (!s_local_keyed && millis_since(s_local_key_up_ms) >= gEeprom.CW_HANG_10MS * 10u) {
+		else if (!s_app.local_keyed && millis_since(s_app.local_key_up_ms) >= gEeprom.CW_HANG_10MS * 10u) {
 			LocalSidetoneRelease();
 		}
 	}
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
 	// ---- FMC hang → end TX. Never mid-playback: its gaps can outlast a short hang. ----
-	if (fmc && gCW_State == CW_TRANSMITTING && !s_fmc_wake && !s_fmc_tone && !gCW_PlaybackActive
+	if (fmc && gCW_State == CW_TRANSMITTING && !s_app.fmc_wake && !s_app.fmc_tone && !gCW_PlaybackActive
 		&& millis_since(gCW_SuspendCounter_1ms) >= gEeprom.FMC_HANG_10MS * 10u) {
 		// with a very short hang the wake press's cue may still be playing: it finishes first
-		if (!s_fmc_cue && !s_fmc_ending) {
-			s_fmc_ending = true;
+		if (!s_app.fmc_cue && !s_app.fmc_ending) {
+			s_app.fmc_ending = true;
 			FmcCueStart(true);
 		}
-		if (!s_fmc_cue) {  // done, or cues are off
+		if (!s_app.fmc_cue) {  // done, or cues are off
 			gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
 			FmcEndTx();
 		}
