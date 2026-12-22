@@ -33,7 +33,8 @@ Nothing is left to fade, so the hang time ends straight into receive.
 ## Things to know
 
 - **FMCW:** Tone1 also modulates the transmitter. After a reset the next element starts at about
-  half its deviation, so the tone is only reset once the keying is over.
+  half its deviation, so the tone is only reset once the keying is over. The key-up ramp runs
+  with the tone still on, so elements on the air are about 2.5 ms longer.
 - **`REG_30` bit 1 (TX_DSP)** also resets the tone on its rising edge, but only in TX, and it
   drops an FM carrier for a moment.
 - **Few DAC steps make a coarse ramp.** Sidetone levels 7-9 use gain pairs with a higher
@@ -55,4 +56,4 @@ The noise floor is about 0.003 at level 10 and 0.008 at level 8. Edges are measu
 | Key-down / key-up edge, level 8 | 0.098 / 0.063 | 0.054 / 0.055 |
 | Key-down / key-up edge, level 15 | 0.240 / 0.242 | 0.229 / 0.238 |
 
-Element timing at 45 WPM and the RF between elements are unchanged.
+In CW, element timing at 45 WPM and the RF between elements are unchanged.
