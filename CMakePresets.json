@@ -221,6 +221,17 @@
                 "ENABLE_F_CAL_MENU": true,
                 "ENABLE_USB": true
             }
+        },
+        {
+            "name": "CWlab",
+            "inherits": "CW",
+            "cacheVariables": {
+                "ENABLE_SWD": true,
+                "ENABLE_UART_RW_BK_REGS": true,
+                "ENABLE_CW_AUDIO_LAB": true,
+                "ENABLE_FMRADIO": false,
+                "ENABLE_FEAT_NR7Y_CW_ENUNCIATE": false
+            }
         }
     ],
     "buildPresets": [
@@ -239,6 +250,10 @@
         {
             "name": "CW",
             "configurePreset": "CW"
+        },
+        {
+            "name": "CWlab",
+            "configurePreset": "CWlab"
         }
     ]
 }

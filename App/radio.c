@@ -18,6 +18,9 @@
 #include <string.h>
 
 #ifdef ENABLE_CW_MODULATOR
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #include "app/cwkeyer.h"
 #include "app/cwapp.h"
 #include "app/cwrit.h"
@@ -1609,6 +1612,17 @@ void RADIO_CW_BeginResume(void)
 	BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
 
 	// Set local AF sidetone freq in Hz
+#ifdef ENABLE_CW_AUDIO_LAB
+	if (gCW_LabVariant & CW_LAB_RAMP_UP) {
+		CW_ApplySidetoneGain();
+		const uint8_t gain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+		BK4819_SetAfDacGain(0);
+		BK4819_EnableTXLink();
+		BK4819_SetAF(BK4819_AF_ALAM);
+		BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
+		CW_Lab_RampDac(gain);
+	} else {
+#endif
 	BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
 	CW_ApplySidetoneGain();
 	
@@ -1616,6 +1630,9 @@ void RADIO_CW_BeginResume(void)
 	BK4819_EnableTXLink();
 	
 	BK4819_SetAF(BK4819_AF_ALAM);
+#ifdef ENABLE_CW_AUDIO_LAB
+	}
+#endif
 
 	// Turn on the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
@@ -1635,7 +1652,23 @@ void RADIO_CW_Suspend(void)
 	// level it holds is faded out by the DAC ramp at the hang's end (cwapp.c), and
 	// RADIO_CW_BeginResume restores all of it at the next key-down.
 	BK4819_ClearTxPaGain();
+#ifdef ENABLE_CW_AUDIO_LAB
+	if (gCW_LabVariant & CW_LAB_RAMP_DOWN)
+		CW_Lab_RampDac(0);
+#endif
 	BK4819_SetScrambleFrequencyControlWord(0);
+#ifdef ENABLE_CW_AUDIO_LAB
+	if (gCW_LabVariant & CW_LAB_RESET_DSP) {
+		const uint16_t reg30 = BK4819_ReadRegister(BK4819_REG_30);
+		BK4819_WriteRegister(BK4819_REG_30, reg30 & ~BK4819_REG_30_ENABLE_TX_DSP);
+		BK4819_WriteRegister(BK4819_REG_30, reg30);
+	}
+	if (gCW_LabVariant & CW_LAB_RESET_31) {
+		const uint16_t reg31 = BK4819_ReadRegister(BK4819_REG_31);
+		BK4819_WriteRegister(BK4819_REG_31, reg31 | (1u << 5));
+		BK4819_WriteRegister(BK4819_REG_31, reg31);
+	}
+#endif
 
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);

@@ -465,10 +465,12 @@ bool CW_ReadKeysForMode(uint8_t mode, bool *dit_out, bool *dah_out)
     // PORT_RING also sets PORT_GROUND, so this covers both cases.
     // Short-circuit: if SD1 already resolved true, skip the expensive heavy deglitch —
     // the OR result is the same and we avoid ~500us of sampling overhead on every poll.
+#ifndef ENABLE_SWD  // a debug build leaves PA13 to the probe
     if ((mode & CW_KEY_FLAG_PORT_GROUND) && !hw_ring) {
         // New hardware: port-ring is on PA13 (SWDIO when not used). Use deglitch helper on GPIOA bit 13.
         hw_ring = CW_ReadGpioDeglitched(GPIOA, LL_GPIO_PIN_13, false);
     }
+#endif
 
     // USB port mode: PA11 acts as ring/dah (DM), PA12 acts as tip/dit (DP)
     if (mode & CW_KEY_FLAG_USB_PORT) {
@@ -688,6 +690,11 @@ void CW_ConfigureUsbPaddlePins(bool enable)
 // onto the mic input, and we don't want to affect that.
 void CW_ConfigurePortRing(bool enable)
 {
+#ifdef ENABLE_SWD
+    // PA13 is SWDIO and the probe is on it: leave it alone
+    (void)enable;
+    return;
+#endif
     // On new hardware the port-ring signal is on PA13 (shared with SWDIO).
     // When enabling we configure PA13 as a GPIO input with pull-up so
     // it can be sampled. When disabling we leave PA13 alone so the

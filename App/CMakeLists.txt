@@ -249,6 +249,13 @@ endif()
 enable_feature(ENABLE_CW_SIDETONE_SWEEP
     app/cwsweep.c
 )
+# Audio lab: the bench sets the radio up and keys it over serial (it transmits), test builds only
+if(ENABLE_CW_AUDIO_LAB AND NOT ENABLE_FEAT_NR7Y_CW)
+    message(FATAL_ERROR "ENABLE_CW_AUDIO_LAB requires ENABLE_FEAT_NR7Y_CW")
+endif()
+enable_feature(ENABLE_CW_AUDIO_LAB
+    app/cwlab.c
+)
 # CW enunciation: menus and the display read out as sidetone CW (requires CW)
 if(ENABLE_FEAT_NR7Y_CW_ENUNCIATE AND NOT ENABLE_FEAT_NR7Y_CW)
     message(FATAL_ERROR "ENABLE_FEAT_NR7Y_CW_ENUNCIATE requires ENABLE_FEAT_NR7Y_CW.")

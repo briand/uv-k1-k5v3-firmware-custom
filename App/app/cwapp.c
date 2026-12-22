@@ -21,6 +21,9 @@
 #include <stdbool.h>
 
 #include "app/cwapp.h"
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #include "app/cwkeyer.h"
 #include "app/cwguard.h"
 #include "app/cwmacro.h"
@@ -465,6 +468,22 @@ static void UpdateRxReturn(void)
         if (s_app.ramp != RAMP_SETTLE) {
             if (ms < hang - fade)
                 return;
+#ifdef ENABLE_CW_AUDIO_LAB
+            if (s_app.ramp != RAMP_DOWN) {
+                CW_Lab_Trace(CW_LAB_MARK, CW_LAB_MARK_FADE);
+                if (gCW_LabVariant & CW_LAB_AMP_OFF) {
+                    AUDIO_AudioPathOff();
+                    CW_Lab_Trace(CW_LAB_MARK, CW_LAB_MARK_AMP_OFF);
+                }
+                if (gCW_LabVariant & CW_LAB_AF_MUTE)
+                    BK4819_WriteRegister(BK4819_REG_47, 0x6042);
+            }
+            if ((gCW_LabVariant & CW_LAB_NO_FADE) && ms < hang) {
+                if (s_app.ramp != RAMP_DOWN)
+                    s_app.ramp = RAMP_DOWN;
+                return;
+            }
+#endif
             if (s_app.ramp != RAMP_DOWN) {
                 s_app.startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
                 s_app.lastGain = s_app.startGain;
@@ -479,16 +498,29 @@ static void UpdateRxReturn(void)
             BK4819_StopTxTone();
             s_app.rampStart = millis();
             s_app.ramp = RAMP_SETTLE;
+#ifdef ENABLE_CW_AUDIO_LAB
+            CW_Lab_Trace(CW_LAB_MARK, CW_LAB_MARK_SETTLE);
+#endif
             return;
         }
+#ifdef ENABLE_CW_AUDIO_LAB
+        if (millis_since(s_app.rampStart) < gCW_LabSettleMs)
+#else
         if (millis_since(s_app.rampStart) < CW_TXDSP_SETTLE_MS)
+#endif
             return;
 
         const bool quiet = CanRamp();
         gCW_SuspendCounter_1ms = 0;
         gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
         gPttIsPressed = false;
+#ifdef ENABLE_CW_AUDIO_LAB
+        CW_Lab_Trace(CW_LAB_MARK, CW_LAB_MARK_END_TX);
+#endif
         EndTx(quiet);
+#ifdef ENABLE_CW_AUDIO_LAB
+        CW_Lab_Trace(CW_LAB_MARK, CW_LAB_MARK_END_TX_DONE);
+#endif
     } else if (s_app.ramp == RAMP_UP) {
         if (gCW_State != CW_INACTIVE || !CanRamp() || !gMonitor || s_app.local_sidetone_held) {
             s_app.ramp = RAMP_IDLE;
@@ -629,6 +661,9 @@ void CW_AppUpdate(void)
 		action = CW_PlaybackHandleState();
 	else
 		action = CW_HandleState();
+#ifdef ENABLE_CW_AUDIO_LAB
+	action = CW_Lab_Poll(action);
+#endif
 
 	// ---- transmit timeout: a stuck key or paddle drops TX and locks keying out ----
 	CW_GuardEvent_t guard;

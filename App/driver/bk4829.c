@@ -15,6 +15,9 @@
  *     limitations under the License.
  */
 
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #include <stdint.h>
 #include <stdio.h>
 
@@ -267,6 +270,10 @@ void BK4819_WriteRegister(BK4819_REGISTER_t Register, uint16_t Data)
             return;
         reg_47_cache = Data;
     }
+
+#ifdef ENABLE_CW_AUDIO_LAB
+    CW_Lab_Trace(Register, Data);
+#endif
 
     CS_Release();
     SCL_Reset();

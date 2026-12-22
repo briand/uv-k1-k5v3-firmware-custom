@@ -37,9 +37,9 @@ EXTRA_ARGS=("$@")
 # ---------------------------------------------
 # Validate preset name
 # ---------------------------------------------
-if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|CW|All)$ ]]; then
+if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|CW|CWlab|All)$ ]]; then
   echo "❌ Unknown preset: '$PRESET'"
-  echo "Valid presets are: Custom, Fusion, Service, CW, All"
+  echo "Valid presets are: Custom, Fusion, Service, CW, CWlab, All"
   exit 1
 fi
 
@@ -190,7 +190,7 @@ build_preset() {
   fi
 
   case "$preset" in
-    CW) bin_file="build/${preset}/brass.cw.bin" ;;  # TARGET in CMakePresets.json
+    CW|CWlab) bin_file="build/${preset}/brass.cw.bin" ;;  # TARGET in CMakePresets.json
     *)  bin_file="build/${preset}/f4hwn.${preset_slug}.bin" ;;
   esac
   if [[ -z "$bin_file" || ! -f "$bin_file" ]]; then

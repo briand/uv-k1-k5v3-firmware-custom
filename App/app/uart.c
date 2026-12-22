@@ -24,6 +24,9 @@
     #include "app/fm.h"
 #endif
 #include "app/uart.h"
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
 #endif
@@ -985,6 +988,27 @@ void UART_HandleCommand(uint32_t Port)
         case 0x052F:
             CMD_052F(Port, pUART_Command->Buffer);
             break;
+#endif
+
+#ifdef ENABLE_CW_AUDIO_LAB
+        case 0x0790: // audio lab: set the radio up (RAM only)
+        case 0x0792: // audio lab: key a pattern; Data[0] = elements, Data[2..] = (on, off) ms
+        {
+            const bool key = pUART_Command->Header.ID == 0x0792;
+            if (key) {
+                const uint8_t n = pUART_Command->Data[0];
+                if (pUART_Command->Header.Size < 2u + n * 4u) break;
+                CW_Lab_Key((const uint16_t *)(const void *)&pUART_Command->Data[2], n);
+            } else {
+                if (pUART_Command->Header.Size < sizeof(CW_LabSetup_t)) break;
+                CW_LabSetup_t setup;
+                memcpy(&setup, pUART_Command->Data, sizeof(setup));
+                CW_Lab_Setup(&setup);
+            }
+            Header_t Reply = { .ID = pUART_Command->Header.ID + 1, .Size = 0 };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
 #endif
 
         case 0x05DD: // reset

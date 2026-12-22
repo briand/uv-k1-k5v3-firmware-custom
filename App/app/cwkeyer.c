@@ -21,6 +21,9 @@
 #include <stdbool.h>
 #include <string.h>
 
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #include "app/cwkeyer.h"
 #include "app/cwhardware.h"
 #include "app/cwmacro.h"
@@ -288,6 +291,11 @@ void CW_ApplySidetoneGain(void)
         level = CW_SIDETONE_LEVEL_MAX;
     }
     const CW_SidetoneStep_t *step = &s_sidetone[level];
+#ifdef ENABLE_CW_AUDIO_LAB
+    const CW_SidetoneStep_t lab = { gCW_LabToneGain, gCW_LabDacGain };
+    if (gCW_LabToneGain)
+        step = &lab;
+#endif
 
     BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(step->tone_gain));
     BK4819_SetAfDacGain(step->dac_gain);
