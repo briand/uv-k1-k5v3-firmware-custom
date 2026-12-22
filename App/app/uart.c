@@ -1011,6 +1011,21 @@ void UART_HandleCommand(uint32_t Port)
         }
 #endif
 
+#ifdef ENABLE_CW_AUDIO_LAB
+        case 0x0794: // audio lab: Data[0] = 1 plays the text at Data[2], 2 holds the paddles
+        {            // (Data[1] = mask) for the ms at Data[2]
+            uint8_t *d = pUART_Command->Data;
+            if (d[0] == 1) {
+                d[sizeof(pUART_Command->Data) > 60 ? 60 : sizeof(pUART_Command->Data) - 1] = 0;
+                CW_StartTextPlayback((const char *)&d[2], false, 0);
+            } else
+                CW_Lab_Paddle(d[1], d[2] | (d[3] << 8));
+            Header_t Reply = { .ID = 0x0795, .Size = 0 };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+#endif
+
         case 0x05DD: // reset
             #if defined(ENABLE_OVERLAY)
                 overlay_FLASH_RebootToBootloader();

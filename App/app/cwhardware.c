@@ -22,6 +22,9 @@
 #include "misc.h"
 #include "app/cwhardware.h"
 #include "app/cwkeyer.h"
+#ifdef ENABLE_CW_AUDIO_LAB
+#include "app/cwlab.h"
+#endif
 #include "settings.h"
 #include "audio.h"
 #ifdef ENABLE_CODE_PRACTICE
@@ -440,6 +443,10 @@ void CW_ReadUSBPaddleRaw(bool *tip_out, bool *ring_out)
 // Returns true if mode is valid, false otherwise
 bool CW_ReadKeysForMode(uint8_t mode, bool *dit_out, bool *dah_out)
 {
+#ifdef ENABLE_CW_AUDIO_LAB
+    if (CW_Lab_ReadPaddle(dit_out, dah_out))
+        return true;
+#endif
     // Check if keyer is disabled (handkey modes)
     if (mode & CW_KEY_FLAG_NO_KEYER && !(mode & CW_KEY_FLAG_PORT_GROUND)) {
         return false;

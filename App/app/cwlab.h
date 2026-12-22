@@ -18,6 +18,9 @@ typedef struct __attribute__((packed)) {
     uint8_t  tone_gain;  // with dac_gain, replaces the level's gain pair; 0 = the table's
     uint8_t  dac_gain;
     uint8_t  settle_ms;  // after TX_DSP goes off (30 in the release code)
+    uint8_t  fmc;        // 1 = FMC instead of CW
+    uint8_t  cross;      // 1 = cross-band, receiving FM on the other VFO
+    uint8_t  wpm;
 } CW_LabSetup_t;
 
 #define CW_LAB_AMP_OFF 0x01u  // speaker amp off before the DAC fade, on again with RX
@@ -53,5 +56,8 @@ void        CW_Lab_Setup(const CW_LabSetup_t *setup);
 // onoff holds (key down ms, key up ms) pairs; keying starts 200 ms from now
 void        CW_Lab_Key(const uint16_t *onoff, uint8_t elements);
 CW_Action_t CW_Lab_Poll(CW_Action_t keyer);
+// hold the paddles (bit 0 dit, bit 1 dah) for ms, through the real keyer
+void        CW_Lab_Paddle(uint8_t mask, uint16_t ms);
+bool        CW_Lab_ReadPaddle(bool *dit, bool *dah);
 
 #endif
