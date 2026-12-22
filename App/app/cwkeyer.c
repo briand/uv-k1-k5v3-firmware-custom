@@ -263,6 +263,8 @@ bool CW_KeyerAnyKeyDown(void)
 // The two combine almost independently. Each level is the measured tone/DAC pair
 // nearest an even 3.66 dB step from the quietest pair (tone 4, DAC 0: -51.3 dB)
 // to the loudest (127, 15); level 3 interpolates the tone gain between 32 and 48.
+// Levels 7-9 have since moved to pairs of about the same loudness with more DAC
+// codes, because the DAC gain is also what shapes the key edges (CW_SidetoneOn).
 //   level:  1     2     3     4     5     6     7     8
 //   dB:   -51.3 -47.3 -44.0 -40.0 -36.6 -33.1 -29.2 -25.7
 //   level:  9    10    11    12    13    14    15
@@ -277,20 +279,86 @@ typedef struct {
 static const CW_SidetoneStep_t s_sidetone[CW_SIDETONE_LEVEL_MAX + 1] = {
     {   0,  0 },  // level 0 = off
     {   4,  0 }, {  24,  0 }, {  41,  0 }, {  16,  1 }, {   4,  2 },  // 1-5
-    {   4,  3 }, {  24,  3 }, {  32,  4 }, {  64,  3 }, {  24, 12 },  // 6-10
+    {   4,  3 }, {   4,  6 }, {   4,  8 }, {   4, 12 }, {  24, 12 },  // 6-10
     {  48, 11 }, {  64, 12 }, {  96,  9 }, { 127, 11 }, { 127, 15 },  // 11-15
 };
 
-void CW_ApplySidetoneGain(void)
+static uint8_t SidetoneLevel(void)
 {
-    uint8_t level = gEeprom.CW_SIDETONE_LEVEL;
-    if (level > CW_SIDETONE_LEVEL_MAX) {
-        level = CW_SIDETONE_LEVEL_MAX;
-    }
-    const CW_SidetoneStep_t *step = &s_sidetone[level];
+    const uint8_t level = gEeprom.CW_SIDETONE_LEVEL;
+    return level > CW_SIDETONE_LEVEL_MAX ? CW_SIDETONE_LEVEL_MAX : level;
+}
 
-    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(step->tone_gain));
-    BK4819_SetAfDacGain(step->dac_gain);
+// Sidetone without clicks (measured on the speaker output, BK4829, 2026-12-22; more in
+// cw-sidetone-clicks.md)
+//
+// Problem: writing 0 to REG_71 stops Tone1 but doesn't silence it. The tone generator
+// freezes at whatever level its cycle had reached, up to the tone's full amplitude, and
+// keeps putting out that DC level. It can't be heard until something scales it: every
+// later step of the AF DAC gain, or the switch back to RX audio, moves the speaker by a
+// share of it. That was a pop at the end of the hang time, and fading the DAC out
+// slowly only turned it into a dozen ticks 10 ms apart. No register shows the level, and
+// muting (REG_47, the speaker amp, REG_70) steps it too.
+//
+// Fix: setting REG_31 bit 5 (undocumented) resets the tone generator, so its output goes
+// to 0. The reset is itself a step, so key-up first takes the DAC gain down with the tone
+// still playing, then stops and resets the tone. Nothing is left to click afterwards,
+// however the hang ends. Key-down brings the DAC up the same way.
+//
+// Keyed FMC is the exception: Tone1 also modulates the transmitter, and after a reset the
+// next element starts at about half its deviation. There the tone is only reset once the
+// keying is over (FmcSilence in cwapp.c); until then the DAC at 0 keeps the level quiet.
+// A rising edge of TX_DSP (REG_30 bit 1) resets the tone as well, but only in TX, and it
+// drops the FM carrier for a moment.
+#define SIDETONE_RAMP_US  2500u
+
+static uint32_t s_tone_on_ms;  // when CW_SidetoneOn last started a tone
+
+static void SidetoneRamp(uint8_t to)
+{
+    uint8_t       gain  = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
+    const uint8_t steps = gain > to ? gain - to : to - gain;
+
+    while (gain != to) {
+        gain += gain < to ? 1 : -1;
+        BK4819_SetAfDacGain(gain);
+        SYSTICK_DelayUs(SIDETONE_RAMP_US / steps);
+    }
+}
+
+void CW_SidetonePrepare(void)
+{
+    BK4819_SetAfDacGain(0);
+    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(s_sidetone[SidetoneLevel()].tone_gain));
+}
+
+static bool FmcOnAir(void)
+{
+    return RADIO_IsFmc(gTxVfo->Modulation) && CW_FmcKeyed();
+}
+
+void CW_SidetoneOn(uint32_t frequency)
+{
+    BK4819_SetScrambleFrequencyControlWord(frequency);
+    s_tone_on_ms = millis();
+    // keyed FMC: Tone1's gain is the deviation, so the level is the DAC gain alone
+    // (about 2 dB a step)
+    SidetoneRamp(FmcOnAir() ? SidetoneLevel() : s_sidetone[SidetoneLevel()].dac_gain);
+}
+
+void CW_SidetoneReset(void)
+{
+    const uint16_t reg31 = BK4819_ReadRegister(BK4819_REG_31);
+    BK4819_WriteRegister(BK4819_REG_31, reg31 | (1u << 5));
+    BK4819_WriteRegister(BK4819_REG_31, reg31);
+}
+
+void CW_SidetoneOff(void)
+{
+    SidetoneRamp(0);
+    BK4819_SetScrambleFrequencyControlWord(0);
+    if (!FmcOnAir())
+        CW_SidetoneReset();
 }
 
 // Farnsworth spacing (ARRL, KE3Z): characters keep the keyer's timing and only the
@@ -503,9 +571,11 @@ bool CW_KeyerIsIdle(void)
         && s_k.bug_state == BUG_STATE_IDLE && !s_k.last_handkey_ptt && !s_k.hk_gap;
 }
 
-void CW_PlaybackExtendElement(uint32_t setup_ms)
+void CW_PlaybackExtendElement(uint32_t setup_start_ms)
 {
-    s_k.play_setup_ms = (setup_ms > UINT16_MAX) ? UINT16_MAX : (uint16_t)setup_ms;
+    // up to the tone's start: the sidetone's ramp after it is part of the element
+    const int32_t setup_ms = (int32_t)(s_tone_on_ms - setup_start_ms);
+    s_k.play_setup_ms = setup_ms < 0 ? 0 : (uint16_t)setup_ms;  // < 0: TX refused, no tone
 }
 
 // Stop playback immediately (user interrupted)

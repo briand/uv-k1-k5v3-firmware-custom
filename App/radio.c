@@ -1608,14 +1608,11 @@ void RADIO_CW_BeginResume(void)
 	// Setup and begin CW transmission, either first time or resuming after suspend
 	BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
 
-	// Set local AF sidetone freq in Hz
-	BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
-	CW_ApplySidetoneGain();
-	
-	// Setup the Tx/Rx blocks for CW transmission
+	// Setup the Tx/Rx blocks for CW transmission, then start the sidetone
+	CW_SidetonePrepare();
 	BK4819_EnableTXLink();
-	
 	BK4819_SetAF(BK4819_AF_ALAM);
+	CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
 
 	// Turn on the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
@@ -1631,11 +1628,9 @@ void RADIO_CW_Suspend(void)
 
 	// Take the RF down with PA_GAIN (no carrier leak between elements, issue #7),
 	// keeping TX_DSP on and the AF on ALAM: switching either clicks the sidetone.
-	// Tone1 is frozen at 0 Hz rather than turned off (REG_70 = 0 clicks too). The
-	// level it holds is faded out by the DAC ramp at the hang's end (cwapp.c), and
 	// RADIO_CW_BeginResume restores all of it at the next key-down.
 	BK4819_ClearTxPaGain();
-	BK4819_SetScrambleFrequencyControlWord(0);
+	CW_SidetoneOff();
 
 	// Turn off the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
@@ -1656,23 +1651,17 @@ void RADIO_FMC_BeginTx(void)
 	BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_TONE1_VALUE(FMC_TONE_GAIN));
 	BK4819_EnableTXLink();                      // mic ADC off: only Tone1 modulates
 
-	// Tone1's gain is the deviation here, so the sidetone level is the AF DAC gain
-	// alone (about 2 dB a step), and level 0 mutes the loopback
-	const uint8_t level = gEeprom.CW_SIDETONE_LEVEL;
-	BK4819_SetAfDacGain(level > CW_SIDETONE_LEVEL_MAX ? CW_SIDETONE_LEVEL_MAX : level);
+	// The sidetone level is the AF DAC gain, up only while a tone plays
+	// (CW_SidetoneOn), and level 0 mutes the loopback
+	BK4819_SetAfDacGain(0);
 	// ALAM, as CW's sidetone: it stays audible with the TX audio muted, which the
 	// key-up cue relies on to keep its notes off the air
-	BK4819_SetAF(level ? BK4819_AF_ALAM : BK4819_AF_MUTE);
+	BK4819_SetAF(gEeprom.CW_SIDETONE_LEVEL ? BK4819_AF_ALAM : BK4819_AF_MUTE);
 
 	// RADIO_SetTxParameters closed the audio path for FM TX; the sidetone needs it
 	AUDIO_AudioPathOn();
 	gEnableSpeaker = true;
 
 	BK4819_ExitTxMute();
-}
-
-void RADIO_FMC_Tone(bool on)
-{
-	BK4819_SetScrambleFrequencyControlWord(on ? gEeprom.CW_TONE_FREQUENCY * 10 : 0);
 }
 #endif
