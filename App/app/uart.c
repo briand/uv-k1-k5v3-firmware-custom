@@ -27,6 +27,7 @@
 #ifdef ENABLE_CW_AUDIO_LAB
 #include "app/cwlab.h"
 #include "app/cwenunciate.h"
+#include "app/cpo.h"
 #include "ui/ui.h"
 #endif
 #ifdef ENABLE_AIRCOPY_UART
@@ -1027,6 +1028,10 @@ void UART_HandleCommand(uint32_t Port)
                 gFlagReconfigureVfos  = false;
                 gRequestDisplayScreen = DISPLAY_INVALID;
                 CW_Enunciate((const char *)&d[2]);
+            } else if (d[0] == 4) {
+                gEeprom.CW_PRACTICE_NOISE       = 1;
+                gEeprom.CW_PRACTICE_NOISE_LEVEL = d[1];
+                CPO_Enter();
             } else
                 CW_Lab_Paddle(d[1], d[2] | (d[3] << 8));
             Header_t Reply = { .ID = 0x0795, .Size = 0 };
