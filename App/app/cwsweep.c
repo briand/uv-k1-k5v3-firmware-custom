@@ -74,7 +74,7 @@ static void Silence(void)
 static void Stop(void)
 {
 	Silence();
-	CW_ApplySidetoneGain();  // back to the CWvol level
+	CW_SidetonePrepare();  // back to the CWvol level
 	s_phase = SWEEP_OFF;
 }
 

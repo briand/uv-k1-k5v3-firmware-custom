@@ -208,10 +208,9 @@ void     RADIO_CW_BeginResume(void);
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
 // Turns a just-started FM transmission into keyed FMC: Tone1 drives the modulator at
-// 0 Hz (silent carrier), the mic is off, and the sidetone plays on the AF output
+// 0 Hz (silent carrier), the mic is off, and the sidetone plays on the AF output.
+// CW_SidetoneOn and CW_SidetoneOff then key it; the PA and carrier stay up.
 void     RADIO_FMC_BeginTx(void);
-// Key the tone on (the CW pitch) or off (0 Hz). The PA and carrier are untouched.
-void     RADIO_FMC_Tone(bool on);
 #endif
 
 #endif
