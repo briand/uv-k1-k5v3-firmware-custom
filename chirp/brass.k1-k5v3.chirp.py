@@ -614,15 +614,17 @@ def _nr7y_schema_from_image(img):
 # dropped. USB and CW have no narrow names (CHIRP has NCW but no NUSB), so the
 # column is the only place for theirs.
 NR7Y_FILTER_LIST = ["Wide", "Narrow"]
+NR7Y_MOD_FM = 0
 NR7Y_MOD_USB = 2
 NR7Y_MOD_CW = 3
-# FMC (FM with the CW keyer on top) has no CHIRP mode of its own. It shows as FM
-# or NFM, and writing an FM-family name back keeps a stored FMC channel FMC.
+# FMC (FM with the CW keyer on top) has no CHIRP mode of its own, and CHIRP
+# refuses names outside its list. It shows as FM or NFM with the CW Keyer
+# column On; see _nr7y_keyer_setting().
 NR7Y_MOD_FMC = 4
 
 # modulation -> (wide mode name, narrow mode name)
 _NR7Y_MODE_NAME = {
-    0: ("FM", "NFM"),
+    NR7Y_MOD_FM: ("FM", "NFM"),
     1: ("AM", "NAM"),
     NR7Y_MOD_USB: ("USB", "USB"),
     NR7Y_MOD_CW: ("CW", "CW"),
@@ -632,8 +634,8 @@ _NR7Y_MODE_NAME = {
 # mode name -> (modulation, the filter bit the name fixes, or None where the
 # name says nothing about it)
 _NR7Y_MODE_BITS = {
-    "FM":  (0, 0),
-    "NFM": (0, 1),
+    "FM":  (NR7Y_MOD_FM, 0),
+    "NFM": (NR7Y_MOD_FM, 1),
     "AM":  (1, 0),
     "NAM": (1, 1),
     "USB": (NR7Y_MOD_USB, None),
@@ -677,6 +679,44 @@ def _nr7y_filter_setting(bit):
                'the two narrowest the radio has. FM and AM also show narrow '
                'as NFM and NAM.')
     return rs
+
+
+# The CW Keyer column (the "cwkeyer" extra) tells FMC from FM, and is only
+# editable on those two. CW is always On and AM and USB have none, so theirs is
+# read-only. CHIRP takes the picker's options from the first channel it loads,
+# so every row needs the same list, "--" included.
+NR7Y_KEYER_LIST = ["Off", "On", "--"]
+
+
+def _nr7y_keyer_setting(mod):
+    """The per-memory CW Keyer column for a stored modulation."""
+    if mod in (NR7Y_MOD_CW, NR7Y_MOD_FMC):
+        current = "On"
+    elif mod == NR7Y_MOD_FM:
+        current = "Off"
+    else:
+        current = "--"
+    val = RadioSettingValueList(NR7Y_KEYER_LIST,
+                                current_index=NR7Y_KEYER_LIST.index(current))
+    val.set_mutable(mod in (NR7Y_MOD_FM, NR7Y_MOD_FMC))
+    rs = RadioSetting("cwkeyer", "CW Keyer", val)
+    rs.set_doc('CW Keyer: On makes an FM or NFM channel FMC (FMCW), FM with '
+               'the CW keyer sending a keyed tone. CW channels are always On. '
+               'AM and USB have no keyer.')
+    return rs
+
+
+def _nr7y_keyer_on(memory):
+    """True if the memory's CW Keyer column asks for FMC.
+
+    A read-only On is a CW channel's. It is still there when the user changes
+    that channel's mode to FM, which must give plain FM. A memory from CSV or
+    another radio has no such column, or a foreign one: plain FM too.
+    """
+    if "cwkeyer" not in memory.extra:
+        return False
+    value = memory.extra["cwkeyer"].value
+    return value.get_mutable() and str(value) == "On"
 
 
 # Set RxA value
@@ -1965,13 +2005,16 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         if int(_mem_chan.freq) not in (0, 0xFFFFFFFF):
             stored = (int(_mem_chan.modulation), int(_mem_chan.bandwidth))
 
-        # FMC reads as FM; an FM name written back leaves it FMC
-        if mod == 0 and stored is not None and stored[0] == NR7Y_MOD_FMC:
-            mod = NR7Y_MOD_FMC
-
-        _mem_chan.modulation = mod
+        # FMC is FM to the filter: turning the keyer on or off keeps the width
+        if stored is not None and stored[0] == NR7Y_MOD_FMC:
+            stored = (NR7Y_MOD_FM, stored[1])
         _mem_chan.bandwidth = _nr7y_resolve_filter(mod, name_bit, column_bit,
                                                    stored)
+
+        # The column alone decides FMC, never what the slot held before
+        if mod == NR7Y_MOD_FM and _nr7y_keyer_on(memory):
+            mod = NR7Y_MOD_FMC
+        _mem_chan.modulation = mod
 
     # Extract a high-level memory object from the low-level memory map
     # This is called to populate a memory in the UI
@@ -2023,6 +2066,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
             # First, so it is the first extra column, the closest CHIRP puts
             # it to Mode
             mem.extra.append(_nr7y_filter_setting(0))
+            mem.extra.append(_nr7y_keyer_setting(NR7Y_MOD_FM))
 
             val = RadioSettingValueList(SET_OFF_ON_LIST)
             rs = RadioSetting("txLock", "TXLock", val)
@@ -2147,6 +2191,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
         # puts it to Mode. Read after the mode table above, which may have
         # reset an invalid record.
         mem.extra.append(_nr7y_filter_setting(int(_mem.bandwidth)))
+        mem.extra.append(_nr7y_keyer_setting(int(_mem.modulation)))
 
         # TXLock
         enc = list_def(_mem.txLock, SET_OFF_ON_LIST, 0)
