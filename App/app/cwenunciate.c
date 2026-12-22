@@ -185,7 +185,7 @@ static void SetupAudio(void)
 
     BK4819_SetScrambleFrequencyControlWord(0);
     // gain before ALAM, so the tone path never opens at RX's DAC gain
-    CW_ApplySidetoneGain();
+    CW_SidetonePrepare();
     BK4819_SetAF(BK4819_AF_ALAM);
 
     if (!AUDIO_IsAudioPathOn())
@@ -252,7 +252,7 @@ static void ReleaseAudio(void)
 
 static void ToneOff(void)
 {
-    BK4819_SetScrambleFrequencyControlWord(0);
+    CW_SidetoneOff();
     s_en.tone_on = false;
 }
 
@@ -260,7 +260,7 @@ static void ToneOn(void)
 {
     // re-assert the path: a squelch close or a beep may have turned some of it off
     SetupAudio();
-    BK4819_SetScrambleFrequencyControlWord(gEeprom.CW_TONE_FREQUENCY * 10);
+    CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
     s_en.tone_on = true;
 }
 
