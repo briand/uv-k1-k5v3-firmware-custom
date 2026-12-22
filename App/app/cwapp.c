@@ -659,6 +659,9 @@ void CW_AppUpdate(void)
 		switch (action)
 		{
 			case CW_ACTION_CARRIER_ON:
+				// wake the BK4819: asleep, it plays no sidetone
+				if (gCurrentFunction == FUNCTION_POWER_SAVE)
+					FUNCTION_Select(FUNCTION_FOREGROUND);
 				if (gCW_State == CW_INACTIVE && !AUDIO_IsAudioPathOn()) {
 					// squelch closed: off RX's AF before the amp comes on, or its
 					// noise is heard until the tone starts
