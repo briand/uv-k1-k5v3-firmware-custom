@@ -230,7 +230,7 @@
                 "ENABLE_UART_RW_BK_REGS": true,
                 "ENABLE_CW_AUDIO_LAB": true,
                 "ENABLE_FMRADIO": false,
-                "ENABLE_FEAT_NR7Y_CW_ENUNCIATE": false
+                "ENABLE_FEAT_NR7Y_CPO_QSO": false
             }
         }
     ],

@@ -13,9 +13,6 @@
 
 #define START_MS 200u
 
-uint8_t gCW_LabVariant;
-uint8_t gCW_LabToneGain, gCW_LabDacGain, gCW_LabSettleMs = 30;
-
 __attribute__((used)) CW_LabTrace_t gCW_LabTrace[CW_LAB_TRACE_LEN];
 __attribute__((used)) uint16_t      gCW_LabTraceCount;  // writes logged; the ring keeps the last ones
 
@@ -32,25 +29,8 @@ static bool     s_keyed;
 static uint32_t s_since;  // when the current wait began
 static uint32_t s_wait;
 
-// Blocking, one DAC code at a time from the current one
-void CW_Lab_RampDac(uint8_t to)
-{
-    uint8_t       gain  = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
-    const uint8_t steps = gain > to ? gain - to : to - gain;
-    const uint32_t us   = (gCW_LabVariant & CW_LAB_RAMP_FAST) ? 2500u : 5000u;
-    while (gain != to) {
-        gain += gain < to ? 1 : -1;
-        BK4819_SetAfDacGain(gain);
-        SYSTICK_DelayUs(us / steps);
-    }
-}
-
 void CW_Lab_Setup(const CW_LabSetup_t *setup)
 {
-    gCW_LabVariant              = setup->variant;
-    gCW_LabToneGain             = setup->tone_gain;
-    gCW_LabDacGain              = setup->dac_gain;
-    gCW_LabSettleMs             = setup->settle_ms;
     gEeprom.DUAL_WATCH          = DUAL_WATCH_OFF;
     gEeprom.CROSS_BAND_RX_TX    = CROSS_BAND_OFF;
     gEeprom.CW_BREAKIN_ENABLE   = setup->breakin;

@@ -26,6 +26,7 @@
 #include "app/uart.h"
 #ifdef ENABLE_CW_AUDIO_LAB
 #include "app/cwlab.h"
+#include "app/cwenunciate.h"
 #endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
@@ -1018,6 +1019,10 @@ void UART_HandleCommand(uint32_t Port)
             if (d[0] == 1) {
                 d[sizeof(pUART_Command->Data) > 60 ? 60 : sizeof(pUART_Command->Data) - 1] = 0;
                 CW_StartTextPlayback((const char *)&d[2], false, 0);
+            } else if (d[0] == 3) {
+                d[60] = 0;
+                gEeprom.CW_ENUNCIATE = 1;
+                CW_Enunciate((const char *)&d[2]);
             } else
                 CW_Lab_Paddle(d[1], d[2] | (d[3] << 8));
             Header_t Reply = { .ID = 0x0795, .Size = 0 };
