@@ -1682,6 +1682,9 @@ void APP_Update(void)
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_CW_MODULATOR
+            || CW_LocalSidetoneHeld()  // keying without TX: the BK4819 plays the sidetone
+#endif
 #ifdef ENABLE_FEAT_NR7Y_CW_ENUNCIATE
             || CW_EnunciateIsBusy()
 #endif
