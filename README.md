@@ -6,7 +6,7 @@ Pre-built `.bin` files and the matching CHIRP module are published with every re
 ## ⚠️ Flash with UV Studio, and let it finish all three steps
 
 > [!CAUTION]
-> Releases v2.1 and up keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
+> Releases v3.0 and up keep their fonts and menu text in the radio's external flash, outside the firmware image itself. The `.bin` carries both, and only [UV Studio](https://armel.github.io/uvstudio/#flash) writes both. Load the `.bin` as a local file, click `Flash Firmware`, and **leave the radio connected until UV Studio has finished all three steps**:
 >
 > 1. **Flash the firmware** (DFU mode)
 > 2. **Radio restart** (automatic)
@@ -19,7 +19,7 @@ Pre-built `.bin` files and the matching CHIRP module are published with every re
 ## 📖 [**Documentation site →**](https://briand.github.io/cw-firmware-docs/)
 Full menu reference, rework guides and release notes for each version live here.
 
-- **Calibration dump and restore (fixed in v2.1):** on every NR7Y/Brass release for the UV-K1 / UV-K5 V3 up to v2.0, UV Studio and UV Tools read and wrote calibration at the wrong address, because they choose it from the firmware's version number. The radio's real calibration was never touched. A dump made under those releases is not your calibration, so discard it. A restore under them wrote that file over memory channels 481-512 instead of the calibration, so check those channels if you ever did one. From v2.1, dump and restore work correctly. Dumps and restores done under official F4HWN Fusion were always correct.
+- **Calibration dump and restore (fixed in v3.0):** on every NR7Y/Brass release for the UV-K1 / UV-K5 V3 up to v2.0, UV Studio and UV Tools read and wrote calibration at the wrong address, because they choose it from the firmware's version number. The radio's real calibration was never touched. A dump made under those releases is not your calibration, so discard it. A restore under them wrote that file over memory channels 481-512 instead of the calibration, so check those channels if you ever did one. From v3.0, dump and restore work correctly. Dumps and restores done under official F4HWN Fusion were always correct.
 
 ## ⚠️ Upgrading from v1.x to v2.0: back up with CHIRP first
 
@@ -60,7 +60,7 @@ This repository builds on the [F4HWN codebase](https://github.com/armel/uv-k1-k5
 - External paddle support with no rework through a custom USB cable
 - Macro message recording by keying and playback
 - Code Practice mode with optional flashlight LED sending
-- CW enunciation for operating without the screen: with `CWenun` on, the menu is read out in CW on the sidetone as you move through categories, items and values, along with mode changes, entering Code Practice, and the CW speed popup. The `CW READ ITEM` key action reads the menu position, or on the main screen the channel name, channel number or frequency, whatever `CWenun` is set to. Power on holding side key 2 alone to turn `CWenun` on and set side key 2 to `CW READ ITEM` (short) and `CW SPEED` (long); the radio sends `R` once it is up.
+- CW enunciation for operating without the screen: with `CWenun` on, the menu is read out in CW on the sidetone as you move through categories, items and values, along with mode changes, entering Code Practice, and the CW speed popup. The `CW READ ITEM` key action reads the menu position, or on the main screen the channel name, channel number or frequency, whatever `CWenun` is set to. Power on holding side key 2 alone to turn `CWenun` on and set side key 2 to `CW READ ITEM` (short) and `CW SPEED` (long); the radio sends `RRR` once it is up.
 
 > [!WARNING]
 > This firmware mod, perhaps more than some, changes the radio hardware behavior in significant ways. While every attempt is made to do this in a way that allows the hardware to operate properly and within spec for Amateur Radio service, no guarantee or warranty is given to any effect of proper performance nor against damage to the radio hardware itself. Use at your own risk.
