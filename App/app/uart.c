@@ -27,6 +27,7 @@
 #ifdef ENABLE_CW_AUDIO_LAB
 #include "app/cwlab.h"
 #include "app/cwenunciate.h"
+#include "ui/ui.h"
 #endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
@@ -1022,6 +1023,9 @@ void UART_HandleCommand(uint32_t Port)
             } else if (d[0] == 3) {
                 d[60] = 0;
                 gEeprom.CW_ENUNCIATE = 1;
+                // left set by the lab's setup: only a real key press works them off
+                gFlagReconfigureVfos  = false;
+                gRequestDisplayScreen = DISPLAY_INVALID;
                 CW_Enunciate((const char *)&d[2]);
             } else
                 CW_Lab_Paddle(d[1], d[2] | (d[3] << 8));
