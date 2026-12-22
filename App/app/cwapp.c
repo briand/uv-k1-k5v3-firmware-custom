@@ -98,6 +98,17 @@ static uint16_t TxDisplayHoldoff(void)
 static void LocalSidetoneRelease(void)
 {
 	s_app.local_sidetone_held = false;
+
+	// Squelch closed: the sidetone turned the amp on by itself, and FM's squelch is
+	// only the amp. It goes off before the AF returns to RX, or the noise comes through.
+	if (!gEnableSpeaker) {
+		AUDIO_AudioPathOff();
+		SYSTEM_DelayMs(5);
+	}
+	// Tone1 off again for FM; in CW clearing REG_70 pops, so it stays on at 0 Hz
+	if (gRxVfo->Modulation != MODULATION_CW)
+		BK4819_WriteRegister(BK4819_REG_70, 0);
+
 	RADIO_SetModulation(gRxVfo->Modulation);  // also puts RX's DAC gain (0xF) back
 }
 
@@ -675,6 +686,11 @@ void CW_AppUpdate(void)
 		{
 			case CW_ACTION_CARRIER_ON:
 				if (gCW_State == CW_INACTIVE && !AUDIO_IsAudioPathOn()) {
+					// squelch closed: off RX's AF before the amp comes on, or its
+					// noise is heard until the tone starts
+					BK4819_SetScrambleFrequencyControlWord(0);
+					CW_ApplySidetoneGain();
+					BK4819_SetAF(BK4819_AF_ALAM);
 					AUDIO_AudioPathOn();
 					SYSTEM_DelayMs(10);
 				}
@@ -810,7 +826,9 @@ void CW_AppUpdate(void)
 			) {
 			s_app.local_sidetone_held = false;  // TX or CPO owns the audio path now
 		}
-		else if (!s_app.local_keyed && millis_since(s_app.local_key_up_ms) >= gEeprom.CW_HANG_10MS * 10u) {
+		// recording a message keeps it through the pauses: RX is back when it ends
+		else if (!gCW_Recording && !s_app.local_keyed
+			&& millis_since(s_app.local_key_up_ms) >= gEeprom.CW_HANG_10MS * 10u) {
 			LocalSidetoneRelease();
 		}
 	}
