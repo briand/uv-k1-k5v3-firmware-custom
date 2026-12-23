@@ -220,6 +220,11 @@ void FUNCTION_Transmit()
 
 void FUNCTION_Transmit_CW()
 {
+	// Only the first element leaves RX. Further elements resume directly
+	// via RADIO_CW_BeginResume while the sidetone owns the audio path.
+	if (gEnableSpeaker && AUDIO_IsAudioPathOn())
+		CW_FadeRxAudio();
+
 	// Mark CW TX in progress and clear suspend counter
 	gCW_State = CW_TRANSMITTING;
 	gCW_SuspendCounter_1ms = 0;

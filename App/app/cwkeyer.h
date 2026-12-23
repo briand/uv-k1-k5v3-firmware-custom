@@ -46,6 +46,10 @@ bool CW_ElementEnding(void);
 // Set CW keyer speed from EEPROM; updates internal timing parameters
 void CW_UpdateWPM();
 
+// Fade active RX before reconfiguring the receiver for CW TX. Blocks for
+// about 2.5 ms in the main loop, or returns immediately at DAC gain zero.
+void CW_FadeRxAudio(void);
+
 // The sidetone, on the BK4819's Tone1 through AF_ALAM, keyed without clicks (how and why
 // is in cwkeyer.c). Prepare sets the tone gain for the CWvol level (0 = off, 1-15) and the
 // AF DAC gain to 0; call it before switching the AF to ALAM. On and Off each block for
