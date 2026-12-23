@@ -60,6 +60,7 @@
 static struct {
     bool     local_sidetone_held;  // ALAM and the sidetone gain own the audio path
     bool     local_keyed;          // tone on
+    bool     faded;  // RADIO_CW_FadeOut called for this element
 #ifdef ENABLE_FEAT_NR7Y_FMC
     bool     fmc_wake;             // TX up for the wake press: keying isn't heard yet
     bool     fmc_tone;             // tone on
@@ -718,6 +719,7 @@ void CW_AppUpdate(void)
 	switch (action)
 	{
 		case CW_ACTION_CARRIER_ON:
+			s_app.faded = false;
 			gTxTimerCountdown_500ms = 0;
 			gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
 			gPttIsPressed = true;
@@ -762,7 +764,8 @@ void CW_AppUpdate(void)
 			if (gCW_State == CW_SUSPENDED) {
 				RADIO_CW_BeginResume();
 			}
-			else if (gCW_State == CW_TRANSMITTING && CW_ElementEnding()) {
+			else if (gCW_State == CW_TRANSMITTING && !s_app.faded && CW_ElementEnding()) {
+				s_app.faded = true;
 				RADIO_CW_FadeOut();
 			}
 			gCW_SuspendCounter_1ms = millis();
