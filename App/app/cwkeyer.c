@@ -1175,6 +1175,10 @@ bool CW_ElementEnding(void)
     uint32_t start = s_k.elem_start_count;
     uint32_t ms;
 
+    if (!gCW_PlaybackActive && (s_k.last_handkey_ptt || s_k.bug_state == BUG_STATE_DAH_HOLD))
+        return s_k.handkey_release_pending
+            && millis_since(s_k.handkey_release_pending_since_ms) + CW_FADE_MS >= CW_HANDKEY_RELEASE_DEBOUNCE_MS;
+
     if (gEeprom.CW_KEY_WPM > CW_FADE_MAX_WPM)
         return false;
 
