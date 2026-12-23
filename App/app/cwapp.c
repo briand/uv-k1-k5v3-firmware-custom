@@ -127,6 +127,8 @@ bool CW_LocalSidetoneKeyed(void)
 // it too, to drop its stations and band noise out from under your sending.
 static void LocalToneOn(bool cue)
 {
+	// the first element still has RX's audio: fade it. Later ones find the DAC at 0
+	CW_FadeRxAudio();
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	CPO_Sidetone(true, cue);
 #endif
