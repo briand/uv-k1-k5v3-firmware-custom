@@ -589,6 +589,15 @@ void CW_StopPlayback(void)
     s_k.playback_pos = 0;
 }
 
+static uint32_t PlaybackElementMs(void)
+{
+    const uint32_t ms = s_k.play_cue      ? CW_ERROR_DIT_TICKS
+                      : s_k.active_is_dit ? s_k.dit_count
+                      : s_k.play_long_dah ? gEeprom.CW_ROGER_DAH_DITS * (uint32_t)s_k.dit_count
+                      : s_k.dah_count;
+    return ms + s_k.play_setup_ms;
+}
+
 // Playback handler - returns CW_Action_t similar to CW_HandleState
 CW_Action_t CW_PlaybackHandleState(void)
 {
@@ -607,12 +616,7 @@ CW_Action_t CW_PlaybackHandleState(void)
 
     switch (s_k.pb_state) {
     case PB_STATE_ACTIVE_ELEMENT: {
-        const uint32_t target = s_k.play_cue      ? CW_ERROR_DIT_TICKS
-                              : s_k.active_is_dit ? s_k.dit_count
-                              : s_k.play_long_dah ? gEeprom.CW_ROGER_DAH_DITS * (uint32_t)s_k.dit_count
-                              : s_k.dah_count;
-        const uint32_t elapsed = millis_since(s_k.elem_start_count);
-        if (elapsed < target + s_k.play_setup_ms) {
+        if (millis_since(s_k.elem_start_count) < PlaybackElementMs()) {
             return CW_ACTION_CARRIER_HOLD_ON;
         } else {
             // End element
@@ -1164,6 +1168,29 @@ static CW_Action_t CW_HandleBugState(void)
     }
 
     return CW_ACTION_NONE;
+}
+
+bool CW_ElementEnding(void)
+{
+    uint32_t start = s_k.elem_start_count;
+    uint32_t ms;
+
+    if (gEeprom.CW_KEY_WPM > CW_FADE_MAX_WPM)
+        return false;
+
+    if (gCW_PlaybackActive) {
+        if (s_k.pb_state != PB_STATE_ACTIVE_ELEMENT)
+            return false;
+        ms = PlaybackElementMs();
+    } else if (s_k.bug_state == BUG_STATE_DIT_ELEMENT) {
+        start = s_k.bug_phase_start;
+        ms    = s_k.dit_count + s_k.elem_deadline_extra_ms;
+    } else if (s_k.KeyerFSMState == CWK_STATE_ACTIVE_ELEMENT) {
+        ms    = (s_k.active_is_dit ? s_k.dit_count : s_k.dah_count) + s_k.elem_deadline_extra_ms;
+    } else {
+        return false;
+    }
+    return millis_since(start) + CW_FADE_MS >= ms;
 }
 
 // Manage CW sending - called via main->CW_AppUpdate() every 1 ms.
