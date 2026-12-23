@@ -310,11 +310,11 @@ static uint8_t SidetoneLevel(void)
 // keying is over (FmcSilence in cwapp.c); until then the DAC at 0 keeps the level quiet.
 // A rising edge of TX_DSP (REG_30 bit 1) resets the tone as well, but only in TX, and it
 // drops the FM carrier for a moment.
-#define SIDETONE_RAMP_US  2500u
+#define CW_AF_RAMP_US  2500u
 
 static uint32_t s_tone_on_ms;  // when CW_SidetoneOn last started a tone
 
-static void SidetoneRamp(uint8_t to)
+static void RampAfDac(uint8_t to)
 {
     uint8_t       gain  = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
     const uint8_t steps = gain > to ? gain - to : to - gain;
@@ -322,8 +322,13 @@ static void SidetoneRamp(uint8_t to)
     while (gain != to) {
         gain += gain < to ? 1 : -1;
         BK4819_SetAfDacGain(gain);
-        SYSTICK_DelayUs(SIDETONE_RAMP_US / steps);
+        SYSTICK_DelayUs(CW_AF_RAMP_US / steps);
     }
+}
+
+void CW_FadeRxAudio(void)
+{
+    RampAfDac(0);
 }
 
 void CW_SidetonePrepare(void)
@@ -343,7 +348,7 @@ void CW_SidetoneOn(uint32_t frequency)
     s_tone_on_ms = millis();
     // keyed FMC: Tone1's gain is the deviation, so the level is the DAC gain alone
     // (about 2 dB a step)
-    SidetoneRamp(FmcOnAir() ? SidetoneLevel() : s_sidetone[SidetoneLevel()].dac_gain);
+    RampAfDac(FmcOnAir() ? SidetoneLevel() : s_sidetone[SidetoneLevel()].dac_gain);
 }
 
 void CW_SidetoneReset(void)
@@ -355,7 +360,7 @@ void CW_SidetoneReset(void)
 
 void CW_SidetoneOff(void)
 {
-    SidetoneRamp(0);
+    RampAfDac(0);
     BK4819_SetScrambleFrequencyControlWord(0);
     if (!FmcOnAir())
         CW_SidetoneReset();
