@@ -40,8 +40,9 @@ void CW_Lab_Setup(const CW_LabSetup_t *setup)
 
     gEeprom.CW_KEY_WPM          = setup->wpm;
     gEeprom.FMC_HANG_10MS       = setup->hang10ms;
-    gEeprom.CW_KEY_INPUT        = CW_KEY_FLAG_SIDE1;  // paddles, for CW_Lab_Paddle
-    gEeprom.CW_KEYER_MODE       = CW_IAMBIC_MODE_B;
+    // all read through CW_Lab_ReadPaddle
+    gEeprom.CW_KEY_INPUT        = setup->input == 1 ? CW_KEY_FLAG_NO_KEYER | CW_KEY_FLAG_PORT_GROUND : CW_KEY_FLAG_SIDE1;
+    gEeprom.CW_KEYER_MODE       = setup->input == 2 ? CW_IAMBIC_MODE_BUG : CW_IAMBIC_MODE_B;
 
     if (setup->cross) {
         VFO_Info_t *rx = &gEeprom.VfoInfo[!gEeprom.TX_VFO];
@@ -92,18 +93,22 @@ void CW_Lab_Paddle(uint8_t mask, uint16_t ms)
 {
     s_paddle       = mask;
     s_paddle_start = millis();
-    s_paddle_ms    = ms + START_MS;
+    s_paddle_ms    = ms;
 }
 
 bool CW_Lab_ReadPaddle(bool *dit, bool *dah)
 {
     if (!s_paddle)
         return false;
-    const uint32_t ms = millis_since(s_paddle_start);
-    if (ms >= s_paddle_ms)
+    const uint32_t ms    = millis_since(s_paddle_start);
+    const uint32_t at    = ms < START_MS ? 0 : (ms - START_MS) % (2u * s_paddle_ms);
+    const uint32_t times = s_paddle >> 4 ? s_paddle >> 4 : 1u;
+    const bool     down  = ms >= START_MS && (at < s_paddle_ms
+        || ((s_paddle & 4) && at >= s_paddle_ms + 3u && at < s_paddle_ms + 8u));
+    *dit = down && (s_paddle & 1);
+    *dah = down && (s_paddle & 2);
+    if (ms >= START_MS + 2u * times * s_paddle_ms)
         s_paddle = 0;
-    *dit = ms >= START_MS && (s_paddle & 1);
-    *dah = ms >= START_MS && (s_paddle & 2);
     return true;
 }
 
