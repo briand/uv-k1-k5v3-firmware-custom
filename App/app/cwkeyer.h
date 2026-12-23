@@ -34,6 +34,13 @@ typedef enum {
 // Periodic handler: drive CW state machine and return actions to apply
 CW_Action_t CW_HandleState(void);
 
+// True in the last CW_FADE_MS of an element whose end the keyer or playback has timed
+// (not a straight key or a bug's dah), up to CW_FADE_MAX_WPM: the time to start
+// RADIO_CW_FadeOut. Faster than that, the fade would eat too much of a dit.
+#define CW_FADE_MS       8u
+#define CW_FADE_MAX_WPM  30u
+bool CW_ElementEnding(void);
+
 // Set CW keyer speed from EEPROM; updates internal timing parameters
 void CW_UpdateWPM();
 
@@ -122,9 +129,9 @@ bool CW_PlaybackIsCue(void);
 bool CW_KeyerIsIdle(void);
 
 // The playback element just keyed lost some time to TX/sidetone setup, which began at
-// setup_start_ms, before it was heard; add that back so it goes out full length. Playback only: stretching the
-// paddle keyer's timeline the same way puts it out of step with the operator's
-// squeezes, so hand keying keeps its first-element clipping.
+// setup_start_ms, before it was heard; add that back so it goes out full length.
+// Playback only: stretching the paddle keyer's timeline the same way puts it out of
+// step with the operator's squeezes, so hand keying keeps its first-element clipping.
 void CW_PlaybackExtendElement(uint32_t setup_start_ms);
 
 // Stop playback and cancel any pending repeat

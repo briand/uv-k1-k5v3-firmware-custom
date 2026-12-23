@@ -768,6 +768,9 @@ void CW_AppUpdate(void)
 			if (gCW_State == CW_SUSPENDED) {
 				RADIO_CW_BeginResume();
 			}
+			else if (gCW_State == CW_TRANSMITTING && CW_ElementEnding()) {
+				RADIO_CW_FadeOut();
+			}
 			gCW_SuspendCounter_1ms = millis();
 		break;
 

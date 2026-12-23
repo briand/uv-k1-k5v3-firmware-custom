@@ -1,5 +1,6 @@
 """Check the per-channel filter: the Filter column, the mode names, and the
-v2.0 defaults for CW and USB channels in pre-v2.0 images.
+v2.0 defaults for CW and USB channels in pre-v2.0 images. Also the CW Keyer
+column, which tells FMC from FM.
 
 Bit 1 of the flags byte is 0 wide and 1 narrow in every modulation. FM and AM
 also show it as NFM/NAM, so CHIRP can import narrow channels from other radios.
@@ -10,6 +11,7 @@ CW starts narrow when a channel is new to it, as in the firmware.
 import importlib.util
 import logging
 import os
+import pickle
 import sys
 import types
 
@@ -213,7 +215,7 @@ for schema, label in ((2, "v1.4 image"), (0xFF, "pre-v1.4 image")):
 r = load(img)   # the v2.0 image from the top, channel 7 is CW wide
 check(bit(r, 7) == 0, "v2.0 image: CW wide left alone")
 
-# --- FMC: shows as FM/NFM, and stays FMC unless the mode changes ------------
+# --- FMC: shows as FM/NFM with the CW Keyer column On ----------------------
 FMC = 4
 img = v2_image()
 chan(img, 0, FMC, 0)
@@ -234,6 +236,65 @@ edit(r, 1, mode="NFM")
 check(mod(r, 1) == FMC and bit(r, 1) == 1, "FMC: mode to NFM stays FMC, narrow")
 edit(r, 2, mode="AM")
 check(mod(r, 2) == AM, "FMC: mode to AM gives AM")
+
+
+def keyer(radio, n):
+    value = radio.get_memory(n).extra["cwkeyer"].value
+    return str(value), value.get_mutable()
+
+
+def set_keyer(radio, n, value, column=None):
+    mem = radio.get_memory(n)
+    mem.extra["cwkeyer"].value = value
+    if column is not None:
+        mem.extra["filter"].value = column
+    radio.set_memory(mem)
+    return mod(radio, n), bit(radio, n)
+
+
+def paste(radio, src, dst):
+    """Copy and paste, which pickles the memory."""
+    mem = pickle.loads(pickle.dumps(radio.get_memory(src)))
+    mem.number = dst
+    radio.set_memory(mem)
+    return mod(radio, dst), bit(radio, dst)
+
+
+img = v2_image()
+for i, (mo, bw) in enumerate([(FM, 0), (FM, 1), (FMC, 0), (FMC, 1),
+                              (AM, 0), (USB, 0), (CW, 1)]):
+    chan(img, i, mo, bw)
+r = load(img)
+for n, want in enumerate([("Off", True), ("Off", True), ("On", True), ("On", True),
+                          ("--", False), ("--", False), ("On", False)], 1):
+    check(keyer(r, n) == want, "keyer ch%d reads %s, editable %s" % ((n,) + want))
+check(keyer(r, 30) == ("Off", True), "keyer: empty memory offers Off, editable")
+check(len({tuple(r.get_memory(n).extra["cwkeyer"].value.get_options())
+           for n in (1, 3, 5, 6, 7, 30)}) == 1, "keyer: same options on every row")
+
+check(set_keyer(r, 1, "On") == (FMC, 0), "keyer On: FM becomes FMC, still wide")
+check(set_keyer(r, 2, "On") == (FMC, 1), "keyer On: NFM becomes FMC, still narrow")
+check(set_keyer(r, 2, "Off") == (FM, 1), "keyer Off: narrow FMC becomes NFM")
+check(set_keyer(r, 1, "--") == (FM, 0), "keyer -- on an FMC channel is Off")
+check(set_keyer(r, 1, "On", column="Narrow") == (FMC, 1),
+      "keyer On and Filter Narrow in one edit both apply")
+
+r = load(img)
+check(paste(r, 3, 20) == (FMC, 0), "paste FMC to an empty slot stays FMC")
+check(paste(r, 4, 7) == (FMC, 1), "paste FMC over CW stays FMC")
+check(paste(r, 1, 3) == (FM, 0), "paste FM over FMC gives FM")
+check(paste(r, 5, 4) == (AM, 0), "paste AM over FMC gives AM")
+
+r = load(img)
+edit(r, 7, mode="FM")
+check(mod(r, 7) == FM and keyer(r, 7) == ("Off", True),
+      "CW to FM gives plain FM, keyer editable")
+edit(r, 5, mode="FM")
+check(mod(r, 5) == FM, "AM to FM gives plain FM")
+edit(r, 3, mode="CW")
+check(mod(r, 3) == CW and keyer(r, 3) == ("On", False), "FMC to CW gives CW, read-only")
+new(r, 4, "FM", extras=False)
+check(mod(r, 4) == FM, "import without extras over FMC gives plain FM")
 
 print()
 print("FAIL (%d)" % len(failures) if failures else "PASS")
