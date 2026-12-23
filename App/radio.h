@@ -204,7 +204,7 @@ void     RADIO_SendEndOfTransmission(void);
 #ifdef ENABLE_CW_MODULATOR
 void     RADIO_CW_Suspend(void);
 void     RADIO_CW_BeginResume(void);
-void     RADIO_CW_FadeOut(void);
+void     RADIO_CW_Fade(bool out);
 #endif
 
 #ifdef ENABLE_FEAT_NR7Y_FMC

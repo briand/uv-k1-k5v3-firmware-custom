@@ -1619,20 +1619,22 @@ void RADIO_CW_BeginResume(void)
 }
 
 // Soften the end of an element: let the RF start to fall shortly before
-// RADIO_CW_Suspend cuts it. Call it once per element; it doesn't block, and the next
-// key-down sets the power again.
+// RADIO_CW_Suspend cuts it. It doesn't block, and the next key-down sets the power
+// again; Fade(false) does it in mid-element, when a straight key only bounced.
 //
 // The PA follows REG_36's bias like a slow power control loop (measured 2026-12-22): with
 // the bias at 0, HIGH falls about 2.5 dB in 8 ms on VHF, so what's left to cut clicks less.
 // On UHF it falls slower, but there the loop runs out of drive once the drive gain is 0
 // too, and the RF goes down about 7 dB in the same time. Only HIGH falls far enough to
 // matter, and at MID and below the lower drive gain would cut UHF's RF at once.
-void RADIO_CW_FadeOut(void)
+void RADIO_CW_Fade(bool out)
 {
 	if (gCurrentVfo->OUTPUT_POWER != OUTPUT_POWER_HIGH)
 		return;
-	// bias 0, PA-CTL output on, drive gain as VHF has it or 0
-	BK4819_WriteRegister(BK4819_REG_36, gCurrentVfo->pTX->Frequency < 28000000 ? 0x0088 : 0x0080);
+	if (!out)
+		BK4819_SetupPowerAmplifier(gCurrentVfo->TXP_CalculatedSetting, gCurrentVfo->pTX->Frequency);
+	else  // bias 0, PA-CTL output on, drive gain as VHF has it or 0
+		BK4819_WriteRegister(BK4819_REG_36, gCurrentVfo->pTX->Frequency < 28000000 ? 0x0088 : 0x0080);
 }
 
 // Suspend CW transmission - "QSK" key up, be ready to start RF again quickly - don't actually exit TX mode
