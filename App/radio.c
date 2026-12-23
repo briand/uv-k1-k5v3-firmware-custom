@@ -1642,13 +1642,14 @@ void RADIO_CW_Suspend(void)
 {
 	gCW_State = CW_SUSPENDED;
 
-	// Set PA bias to 0
-	BK4819_SetupPowerAmplifier(0, 0);
-
 	// Take the RF down with PA_GAIN (no carrier leak between elements, issue #7),
 	// keeping TX_DSP on and the AF on ALAM: switching either clicks the sidetone.
 	// RADIO_CW_BeginResume restores all of it at the next key-down.
 	BK4819_ClearTxPaGain();
+
+	// Set PA bias to 0. After PA_GAIN: this also gives back the drive gain that
+	// RADIO_CW_Fade took away on UHF, which would send a spike.
+	BK4819_SetupPowerAmplifier(0, 0);
 	CW_SidetoneOff();
 
 	// Turn off the red LED
