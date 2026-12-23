@@ -46,7 +46,7 @@ This is the regression test for two shipped bugs:
 
 The two go together. Do not add one without the other.
 
-## `test_filter.py` — the per-channel filter
+## `test_filter.py` — the per-channel filter and CW keyer
 
 ```
 python3 tools/chirp-test/test_filter.py [path/to/module.py]
@@ -64,7 +64,9 @@ needs to import narrow channels from other radios. Covers:
 - a foreign extra that happens to be called `filter`;
 - every valid mode reading back as itself;
 - pre-v2.0 images: v1.4 and pre-v1.4 CW channels come up narrow and USB wide,
-  in channels and VFO slots, and a second load leaves the user's choice alone.
+  in channels and VFO slots, and a second load leaves the user's choice alone;
+- the CW Keyer column, which is all that tells FMC from FM (both show as
+  FM/NFM): read-only on CW, AM and USB, and FMC surviving copy and paste.
 
 ## `test_legacy_image.py` — the v2.0 CW storage conversion
 
