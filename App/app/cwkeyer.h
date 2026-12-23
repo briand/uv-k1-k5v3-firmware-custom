@@ -34,6 +34,15 @@ typedef enum {
 // Periodic handler: drive CW state machine and return actions to apply
 CW_Action_t CW_HandleState(void);
 
+// True in the last CW_FADE_MS before key-up, when the RF should fade (RADIO_CW_Fade).
+// The keyer and playback know when an element ends; above CW_FADE_MAX_WPM they don't
+// fade, which would eat too much of a dit. A straight key and a bug's dah fade at any
+// speed, during the wait that debounces their release, so nothing is lost. That turns
+// false again if the contact closes after all.
+#define CW_FADE_MS       8u
+#define CW_FADE_MAX_WPM  30u
+bool CW_ElementEnding(void);
+
 // Set CW keyer speed from EEPROM; updates internal timing parameters
 void CW_UpdateWPM();
 
