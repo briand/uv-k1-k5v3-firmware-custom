@@ -69,7 +69,7 @@ static struct {
     bool     fmc_ending;           // hang ran out: TX drops when the falling cue is done
 #endif
     bool     returningToRx;
-    enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP, RAMP_SETTLE } ramp;
+    enum { RAMP_IDLE, RAMP_DOWN, RAMP_UP } ramp;
     uint8_t  startGain;
     uint8_t  lastGain;
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
@@ -130,9 +130,9 @@ static void LocalToneOn(bool cue)
 	CPO_Sidetone(true, cue);
 #endif
 	// gain before ALAM, so the tone path never opens at RX's DAC gain
-	CW_ApplySidetoneGain();
+	CW_SidetonePrepare();
 	BK4819_SetAF(BK4819_AF_ALAM);
-	BK4819_SetScrambleFrequencyControlWord(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
+	CW_SidetoneOn(cue ? CW_ERROR_TONE_HZ : gEeprom.CW_TONE_FREQUENCY * 10);
 }
 
 static void LocalToneOff(void)
@@ -140,8 +140,8 @@ static void LocalToneOff(void)
 #ifdef ENABLE_FEAT_NR7Y_CPO_SYNTH
 	CPO_Sidetone(false, false);
 #endif
-	// ALAM and the sidetone gain stay until the hang time passes (CPO keeps them)
-	BK4819_SetScrambleFrequencyControlWord(0);
+	// ALAM stays until the hang time passes (CPO keeps it)
+	CW_SidetoneOff();
 }
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
@@ -174,7 +174,7 @@ static void FmcCueStop(void)
 	if (!s_app.fmc_cue)
 		return;
 	s_app.fmc_cue = 0;
-	BK4819_SetScrambleFrequencyControlWord(0);  // silent before the TX audio opens again
+	CW_SidetoneOff();  // silent before the TX audio opens again
 	BK4819_ExitTxMute();
 }
 
@@ -183,7 +183,7 @@ static void FmcCueStart(bool falling)
 	if (!gFMC_TxCues || gEeprom.CW_SIDETONE_LEVEL == 0)  // level 0 mutes the sidetone too
 		return;
 	BK4819_EnterTxMute();
-	BK4819_SetScrambleFrequencyControlWord(falling ? FMC_CUE_HIGH_HZ : FMC_CUE_LOW_HZ);
+	CW_SidetoneOn(falling ? FMC_CUE_HIGH_HZ : FMC_CUE_LOW_HZ);
 	s_app.fmc_cue_falling = falling;
 	s_app.fmc_cue = 1;
 	s_app.fmc_cue_ms = millis();
@@ -243,6 +243,7 @@ static bool FmcStartTx(void)
 static void FmcSilence(void)
 {
 	FmcReset();
+	CW_SidetoneReset();  // keying skips it: it upsets the deviation (cwkeyer.c)
 	BK4819_SetAF(BK4819_AF_MUTE);
 }
 
@@ -299,7 +300,7 @@ static void FmcKeying(CW_Action_t action)
 				return;
 			FmcCueStop();  // keying cuts either cue short
 			s_app.fmc_ending = false;  // and during the falling one, keeps TX up
-			RADIO_FMC_Tone(true);
+			CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
 			s_app.fmc_tone = true;
 			break;
 
@@ -307,7 +308,7 @@ static void FmcKeying(CW_Action_t action)
 		case CW_ACTION_NONE:
 		default:
 			if (s_app.fmc_tone) {
-				RADIO_FMC_Tone(false);
+				CW_SidetoneOff();
 				s_app.fmc_tone = false;
 				gCW_SuspendCounter_1ms = millis();  // the hang counts from the last key-up
 				gCW_TxDisplayHoldoff_10ms = TxDisplayHoldoff();
@@ -329,9 +330,6 @@ bool CW_ReturningToRx(void)
 // in an interrupt. Compute gain from elapsed time so a late poll skips
 // missed steps instead of stretching the rest of the ramp.
 enum { CW_RAMP_MS = 5, CW_SETTLE_MS = 2, CW_RX_GAIN = 15 };
-// At the hang's end: the DAC fade, which ends with the hang, and the settle after
-// TX_DSP is cleared at DAC gain 0
-enum { CW_FADE_MS = 120, CW_TXDSP_SETTLE_MS = 30 };
 
 static void SetRampGain(uint8_t gain)
 {
@@ -397,6 +395,7 @@ static void EndTx(bool quietReturn)
     }
     if (quietReturn) {
         s_app.returningToRx = false;
+        s_app.lastGain = 0;
         s_app.rampStart = millis();
         s_app.ramp = RAMP_UP;
     }
@@ -453,36 +452,11 @@ static void UpdateRxReturn(void)
     }
 #endif
     if (gCW_State == CW_SUSPENDED) {
-        // Key-up froze Tone1 at whatever level it was at, with TX_DSP and ALAM still
-        // on. Any step in the DAC gain moves that level, a click, so on every return,
-        // whichever path follows, the DAC fades out in the hang's last part. Then
-        // TX_DSP is cleared at gain 0 and given time to settle. A key-down in the
-        // fade or the settle resets s_app.ramp and resumes (RADIO_CW_BeginResume).
-        const uint32_t hang = gEeprom.CW_HANG_10MS * 10u;
-        const uint32_t fade = hang < CW_FADE_MS ? hang : CW_FADE_MS;
-        const uint32_t ms   = millis_since(gCW_SuspendCounter_1ms);
-
-        if (s_app.ramp != RAMP_SETTLE) {
-            if (ms < hang - fade)
-                return;
-            if (s_app.ramp != RAMP_DOWN) {
-                s_app.startGain = BK4819_ReadRegister(BK4819_REG_48) & 0xF;
-                s_app.lastGain = s_app.startGain;
-                s_app.ramp = RAMP_DOWN;
-            }
-            if (ms < hang) {
-                // linear, from the time left, so a late poll skips steps
-                SetRampGain((s_app.startGain * (hang - ms) + fade / 2) / fade);
-                return;
-            }
-            SetRampGain(0);
-            BK4819_StopTxTone();
-            s_app.rampStart = millis();
-            s_app.ramp = RAMP_SETTLE;
+        // Key-up left the DAC gain at 0 and Tone1 silent (CW_SidetoneOff), so TX can
+        // end as soon as the hang does
+        if (millis_since(gCW_SuspendCounter_1ms) < gEeprom.CW_HANG_10MS * 10u)
             return;
-        }
-        if (millis_since(s_app.rampStart) < CW_TXDSP_SETTLE_MS)
-            return;
+        BK4819_StopTxTone();
 
         const bool quiet = CanRamp();
         gCW_SuspendCounter_1ms = 0;
@@ -509,15 +483,15 @@ static void UpdateRxReturn(void)
 // ---------------------------------------------------------------------------
 void CW_EndTxNow(void)
 {
-    // CW's TX_DSP stays on through the hang (RADIO_CW_Suspend): silence the DAC
-    // before clearing it, without the hang's fade
+    // CW's TX_DSP stays on through the hang (RADIO_CW_Suspend): silence the
+    // sidetone, if it's still playing, before clearing it
 #ifdef ENABLE_FEAT_NR7Y_FMC
     if (gCW_State != CW_INACTIVE && !RADIO_IsFmc(gTxVfo->Modulation))
 #else
     if (gCW_State != CW_INACTIVE)
 #endif
     {
-        BK4819_SetAfDacGain(0);
+        CW_SidetoneOff();
         BK4819_StopTxTone();
     }
     EndTx(false);
@@ -685,11 +659,14 @@ void CW_AppUpdate(void)
 		switch (action)
 		{
 			case CW_ACTION_CARRIER_ON:
+				// wake the BK4819: asleep, it plays no sidetone
+				if (gCurrentFunction == FUNCTION_POWER_SAVE)
+					FUNCTION_Select(FUNCTION_FOREGROUND);
 				if (gCW_State == CW_INACTIVE && !AUDIO_IsAudioPathOn()) {
 					// squelch closed: off RX's AF before the amp comes on, or its
 					// noise is heard until the tone starts
 					BK4819_SetScrambleFrequencyControlWord(0);
-					CW_ApplySidetoneGain();
+					CW_SidetonePrepare();
 					BK4819_SetAF(BK4819_AF_ALAM);
 					AUDIO_AudioPathOn();
 					SYSTEM_DelayMs(10);
@@ -799,7 +776,7 @@ void CW_AppUpdate(void)
 	}
 
 	if (playbackKeyed)
-		CW_PlaybackExtendElement(millis_since(setupStartMs));
+		CW_PlaybackExtendElement(setupStartMs);
 
 	// After the RF path, which turns green off when TX starts and red off on suspend.
 	// Only on a change, so a held element doesn't rewrite the register every poll.
