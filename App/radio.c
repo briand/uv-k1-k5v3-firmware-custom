@@ -1619,7 +1619,7 @@ void RADIO_CW_BeginResume(void)
 }
 
 // Soften the end of an element: let the RF start to fall shortly before
-// RADIO_CW_Suspend cuts it. Call it until then; it doesn't block, and the next
+// RADIO_CW_Suspend cuts it. Call it once per element; it doesn't block, and the next
 // key-down sets the power again.
 //
 // The PA follows REG_36's bias like a slow power control loop (measured 2026-12-22): with
