@@ -770,7 +770,6 @@ void CW_AppUpdate(void)
 			if (gCW_State == CW_SUSPENDED) {
 				RADIO_CW_BeginResume();
 			}
-			// once: writing it every ms ticks in the sidetone
 			else if (gCW_State == CW_TRANSMITTING && !s_app.faded && CW_ElementEnding()) {
 				s_app.faded = true;
 				RADIO_CW_FadeOut();
