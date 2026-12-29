@@ -127,6 +127,7 @@ bool CW_LocalSidetoneKeyed(void)
 
 // Squelch closed, the speaker amp is off when keying starts. The RF doesn't wait for it:
 // the sidetone joins in once the amp has had its time, in mid-element if need be.
+// (The V3's amp stays silent for about 62 ms, so there it's the amp that sets the start.)
 #define CW_AMP_WAKE_MS  20u
 
 void CW_SidetoneAmpOn(void)

@@ -225,6 +225,11 @@ void FUNCTION_Transmit_CW()
 	// via RADIO_CW_BeginResume while the sidetone owns the audio path.
 	if (gEnableSpeaker && AUDIO_IsAudioPathOn())
 		CW_FadeRxAudio();
+	else if (!AUDIO_IsAudioPathOn()) {
+		// Squelch closed: the amp on first, as it's slow to wake, but with the DAC gain at 0
+		CW_SidetonePrepare();
+		CW_SidetoneAmpOn();
+	}
 
 	// Mark CW TX in progress and clear suspend counter
 	gCW_State = CW_TRANSMITTING;
@@ -255,8 +260,6 @@ void FUNCTION_Transmit_CW()
 	CW_SidetonePrepare();
 	BK4819_SetAF(BK4819_AF_ALAM);
 
-	// Only now, with the DAC gain at 0: switched on earlier, the amp came up on RX's audio
-	CW_SidetoneAmpOn();
 	gEnableSpeaker = true;
 	RADIO_CW_BeginResume();
 }
