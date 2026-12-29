@@ -57,6 +57,7 @@ void CW_FadeRxAudio(void);
 // scales RX audio, so RX needs its own back before it's heard again (RADIO_SetModulation
 // or RADIO_SetupRegisters). Main loop only.
 void CW_SidetonePrepare(void);
+void CW_ElementStarted(void);  // the RF or local sidetone of an element is up
 void CW_SidetoneOn(uint32_t frequency);  // Hz
 void CW_SidetoneOff(void);
 // Clear the level a stopped tone holds. Off does it already, except in keyed FMC.

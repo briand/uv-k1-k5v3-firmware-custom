@@ -61,6 +61,7 @@ static struct {
     bool     local_sidetone_held;  // ALAM and the sidetone gain own the audio path
     bool     local_keyed;          // tone on
     bool     faded;  // RADIO_CW_Fade is taking this element's RF down
+    bool     amp_waking;           // speaker amp just switched on: no sidetone yet
 #ifdef ENABLE_FEAT_NR7Y_FMC
     bool     fmc_wake;             // TX up for the wake press: keying isn't heard yet
     bool     fmc_tone;             // tone on
@@ -77,6 +78,7 @@ static struct {
     uint8_t  noiseGain;
 #endif
     uint32_t local_key_up_ms;      // when the tone last went off
+    uint32_t amp_on_ms;            // when the amp was switched on for TX
 #ifdef ENABLE_FEAT_NR7Y_FMC
     uint32_t fmc_up_ms;            // wake press: when its keys were last seen down
     uint32_t fmc_leadin_ms;        // when the lead-in started
@@ -121,6 +123,35 @@ bool CW_LocalSidetoneHeld(void)
 bool CW_LocalSidetoneKeyed(void)
 {
 	return s_app.local_keyed;
+}
+
+// Squelch closed, the speaker amp is off when keying starts. The RF doesn't wait for it:
+// the sidetone joins in once the amp has had its time, in mid-element if need be.
+#define CW_AMP_WAKE_MS  20u
+
+void CW_SidetoneAmpOn(void)
+{
+	if (AUDIO_IsAudioPathOn())
+		return;
+	AUDIO_AudioPathOn();
+	s_app.amp_waking = true;
+	s_app.amp_on_ms  = millis();
+}
+
+bool CW_SidetoneAmpWaking(void)
+{
+	return s_app.amp_waking;
+}
+
+static void UpdateAmpWake(void)
+{
+	if (!s_app.amp_waking)
+		return;
+	if (gCW_State != CW_INACTIVE && millis_since(s_app.amp_on_ms) < CW_AMP_WAKE_MS)
+		return;
+	s_app.amp_waking = false;
+	if (gCW_State == CW_TRANSMITTING)
+		CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
 }
 
 // The local sidetone's tone, always on the BK4819's tone generator. Practice hears of
@@ -356,6 +387,7 @@ static bool CanRamp(void)
 static void EndTx(bool quietReturn)
 {
     s_app.ramp = RAMP_IDLE;
+    s_app.amp_waking = false;
 
 #ifdef ENABLE_FEAT_NR7Y_FMC
 	if (RADIO_IsFmc(gTxVfo->Modulation) && gCW_State != CW_INACTIVE)
@@ -728,11 +760,7 @@ void CW_AppUpdate(void)
 
 			if (gCW_State == CW_INACTIVE)
 			{
-				if (!AUDIO_IsAudioPathOn()) {
-					AUDIO_AudioPathOn();
-					SYSTEM_DelayMs(20);
-				}
-				RADIO_PrepareTX();
+				RADIO_PrepareTX();  // doesn't wait for the speaker amp, see UpdateAmpWake
 				// refused (TX DISABLE, BAT LOW, ...): nothing will clear PTT later, and
 				// a held PTT stops the VFO state from timing back to the frequency
 				if (gCW_State == CW_INACTIVE) {
@@ -785,6 +813,8 @@ void CW_AppUpdate(void)
 
 	if (playbackKeyed)
 		CW_PlaybackExtendElement(setupStartMs);
+
+	UpdateAmpWake();
 
 	// After the RF path, which turns green off when TX starts and red off on suspend.
 	// Only on a change, so a held element doesn't rewrite the register every poll.

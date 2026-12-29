@@ -44,6 +44,11 @@ void CW_EndTxNow(void);
 // Hold RX gain low during the normal CW break-in return.
 bool CW_ReturningToRx(void);
 
+// CW TX start: switch the speaker amp on if it's off. The sidetone then waits for it
+// (Waking) and joins in by itself; the RF doesn't wait. Call with the DAC gain at 0.
+void CW_SidetoneAmpOn(void);
+bool CW_SidetoneAmpWaking(void);
+
 // True while the local-only sidetone (no RF) holds the audio path, from the first
 // element until the hang time passes with the key up.
 bool CW_LocalSidetoneHeld(void);

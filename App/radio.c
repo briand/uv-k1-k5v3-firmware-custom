@@ -1612,7 +1612,9 @@ void RADIO_CW_BeginResume(void)
 	CW_SidetonePrepare();
 	BK4819_EnableTXLink();
 	BK4819_SetAF(BK4819_AF_ALAM);
-	CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
+	CW_ElementStarted();
+	if (!CW_SidetoneAmpWaking())
+		CW_SidetoneOn(gEeprom.CW_TONE_FREQUENCY * 10);
 
 	// Turn on the red LED
 	BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);

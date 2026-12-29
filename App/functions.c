@@ -21,6 +21,7 @@
     #include "app/fm.h"
 #endif
 #ifdef ENABLE_CW_MODULATOR
+	#include "app/cwapp.h"
 	#include "app/cwkeyer.h"
 	#include "app/cwmacro.h"
 #endif
@@ -231,9 +232,9 @@ void FUNCTION_Transmit_CW()
 	
 	gUpdateStatus = true;
 
-	AUDIO_AudioPathOn();  // briand TODO revisit for audio pops
-	GUI_DisplayScreen();
-	
+	// The main loop redraws after the RF is up: here a redraw held it back by about 11 ms
+	gUpdateDisplay = true;
+
 	// if DTMF is enabled when TX'ing, it changes the TX audio filtering !! .. 1of11
 	BK4819_DisableDTMF();
 
@@ -254,6 +255,8 @@ void FUNCTION_Transmit_CW()
 	CW_SidetonePrepare();
 	BK4819_SetAF(BK4819_AF_ALAM);
 
+	// Only now, with the DAC gain at 0: switched on earlier, the amp came up on RX's audio
+	CW_SidetoneAmpOn();
 	gEnableSpeaker = true;
 	RADIO_CW_BeginResume();
 }

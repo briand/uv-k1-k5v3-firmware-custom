@@ -131,7 +131,6 @@ static struct {
     uint16_t ext_gap_count;              // tick count when auto-char extension kicks in
     uint16_t char_gap_count;             // inter-char gap (3 dits)
     uint16_t word_gap_count;             // inter-word gap (7 dits)
-    uint16_t elem_deadline_extra_ms;     // extra ms added to first-element deadline when audio path must be opened
     uint16_t playback_buf_len;           // strlen of s_playback_buf
     uint16_t playback_pos;               // index into s_playback_buf
     uint16_t play_setup_ms;              // TX/sidetone setup the current element lost at its start
@@ -312,7 +311,7 @@ static uint8_t SidetoneLevel(void)
 // drops the FM carrier for a moment.
 #define CW_AF_RAMP_US  2500u
 
-static uint32_t s_tone_on_ms;  // when CW_SidetoneOn last started a tone
+static uint32_t s_elem_on_ms;  // when the last element's RF or local sidetone started
 
 static void RampAfDac(uint8_t to)
 {
@@ -342,10 +341,15 @@ static bool FmcOnAir(void)
     return RADIO_IsFmc(gTxVfo->Modulation) && CW_FmcKeyed();
 }
 
+void CW_ElementStarted(void)
+{
+    s_elem_on_ms = millis();
+}
+
 void CW_SidetoneOn(uint32_t frequency)
 {
     BK4819_SetScrambleFrequencyControlWord(frequency);
-    s_tone_on_ms = millis();
+    CW_ElementStarted();
     // keyed FMC: Tone1's gain is the deviation, so the level is the DAC gain alone
     // (about 2 dB a step)
     RampAfDac(FmcOnAir() ? SidetoneLevel() : s_sidetone[SidetoneLevel()].dac_gain);
@@ -578,8 +582,8 @@ bool CW_KeyerIsIdle(void)
 
 void CW_PlaybackExtendElement(uint32_t setup_start_ms)
 {
-    // up to the tone's start: the sidetone's ramp after it is part of the element
-    const int32_t setup_ms = (int32_t)(s_tone_on_ms - setup_start_ms);
+    // up to the element's start: the sidetone's ramp after it is part of the element
+    const int32_t setup_ms = (int32_t)(s_elem_on_ms - setup_start_ms);
     s_k.play_setup_ms = setup_ms < 0 ? 0 : (uint16_t)setup_ms;  // < 0: TX refused, no tone
 }
 
@@ -1047,17 +1051,15 @@ static CW_Action_t CW_HandleBugState(void)
         }
         if (in.dit) {
             s_k.bug_phase_start = now;
-            s_k.elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
             s_k.bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
         return CW_ACTION_NONE;
 
     case BUG_STATE_DIT_ELEMENT:
-        if (millis_since(s_k.bug_phase_start) >= (uint32_t)(s_k.dit_count + s_k.elem_deadline_extra_ms)) {
+        if (millis_since(s_k.bug_phase_start) >= s_k.dit_count) {
             // Element complete — always finish the full dit before stopping
             CW_EncoderProcessElement(CW_ELEMENT_DIT);
-            s_k.elem_deadline_extra_ms = 0;
             s_k.bug_phase_start = now;
             // Gap and repeat only if dit is still held at completion; else start the char gap
             //s_k.bug_state = in.dit ? BUG_STATE_DIT_GAP : BUG_STATE_CHAR_GAP;
@@ -1193,9 +1195,9 @@ bool CW_ElementEnding(void)
         ms = PlaybackElementMs();
     } else if (s_k.bug_state == BUG_STATE_DIT_ELEMENT) {
         start = s_k.bug_phase_start;
-        ms    = s_k.dit_count + s_k.elem_deadline_extra_ms;
+        ms    = s_k.dit_count;
     } else if (s_k.KeyerFSMState == CWK_STATE_ACTIVE_ELEMENT) {
-        ms    = (s_k.active_is_dit ? s_k.dit_count : s_k.dah_count) + s_k.elem_deadline_extra_ms;
+        ms    = s_k.active_is_dit ? s_k.dit_count : s_k.dah_count;
     } else {
         return false;
     }
@@ -1302,7 +1304,6 @@ CW_Action_t CW_HandleState(void)
 
             s_k.pending_alternate = false;
             s_k.elem_start_count = cur_count;
-            s_k.elem_deadline_extra_ms = AUDIO_IsAudioPathOn() ? 0 : 20;
             s_k.KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
 #if CW_KEYER_DEBUG
             UART_Send("keyer going active\r\n", 20);
@@ -1362,8 +1363,7 @@ CW_Action_t CW_HandleState(void)
             }
         }
 
-        if (elapsed_elem >= target + s_k.elem_deadline_extra_ms) {
-            s_k.elem_deadline_extra_ms = 0;
+        if (elapsed_elem >= target) {
             action = CW_ACTION_CARRIER_OFF;
             s_k.elem_start_count = cur_count;
 #if CW_KEYER_DEBUG
