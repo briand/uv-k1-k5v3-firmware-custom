@@ -1844,7 +1844,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
         band = self._find_band(mem.freq)
         if band is False:
-            msg = f"The frequency {mem.freq/1000000.0:%.4f}MHz " \
+            msg = f"The frequency {mem.freq/1000000.0:.4f}MHz " \
                    "is not supported by this radio"
             msgs.append(chirp_common.ValidationWarning(msg))
 
@@ -4219,22 +4219,18 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 # NR7Y Fusion variant – adds CW modulator support to the F4HWN Fusion driver
 # ================================================================================
 
-class _UVK5_NR7Y_Alias(chirp_common.Alias):
-    """The pre-v2.0 name. CHIRP matches a saved image to its driver on
-    vendor/model/variant, so images saved as NR7Y (v1.x backups among them)
-    open only through this alias."""
-    VENDOR = "Quansheng"
-    MODEL = "UV-K1 & UV-K5 V3 (F4HWN Fusion)"
-    VARIANT = "NR7Y"
-
-
+# model_compat() records the pre-v2.0 name. CHIRP matches a saved image to its
+# driver on vendor/model/variant, so images saved as NR7Y (v1.x backups among
+# them) open only through this mapping. It replaces a chirp_common.Alias
+# subclass listed in ALIASES: current CHIRP has neither, and the missing Alias
+# attribute stopped the whole module from loading.
 @directory.register
+@directory.model_compat("Quansheng", "UV-K1 & UV-K5 V3 (F4HWN Fusion)", "NR7Y")
 class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
     """Quansheng UV-K1/K5v3 with F4HWN Fusion + Brass CW firmware"""
     VENDOR = "Quansheng"
     MODEL = "UV-K1 & UV-K5 V3 (F4HWN Fusion)"
     VARIANT = "Brass"
-    ALIASES = [_UVK5_NR7Y_Alias]
 
     # ------------------------------------------------------------------ features
 
@@ -4802,7 +4798,8 @@ class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
                 continue
 
             # CW settings (only present when CW firmware is active)
-            if has_cw and name.startswith("cw_"):
+            # The FMC hang time is one of them, but is named fmc_hang_ms.
+            if has_cw and (name.startswith("cw_") or name == "fmc_hang_ms"):
                 self._apply_cw_setting(name, element)
                 continue
 
