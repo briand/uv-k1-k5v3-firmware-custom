@@ -4219,18 +4219,35 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 # NR7Y Fusion variant – adds CW modulator support to the F4HWN Fusion driver
 # ================================================================================
 
-# model_compat() records the pre-v2.0 name. CHIRP matches a saved image to its
-# driver on vendor/model/variant, so images saved as NR7Y (v1.x backups among
-# them) open only through this mapping. It replaces a chirp_common.Alias
-# subclass listed in ALIASES: current CHIRP has neither, and the missing Alias
-# attribute stopped the whole module from loading.
+# Images saved before v2.0 (v1.x backups among them) carry the variant "NR7Y".
+# CHIRP matches a saved image to its driver on vendor/model/variant, so they
+# open only if the old name is mapped to this driver. CHIRP replaced Alias and
+# ALIASES with model_compat() in December 2026. Support both: using one that
+# the running CHIRP lacks stops the whole module from loading.
+if hasattr(chirp_common, "Alias"):
+    class _UVK5_NR7Y_Alias(chirp_common.Alias):
+        VENDOR = "Quansheng"
+        MODEL = "UV-K1 & UV-K5 V3 (F4HWN Fusion)"
+        VARIANT = "NR7Y"
+
+    _NR7Y_ALIASES = [_UVK5_NR7Y_Alias]
+
+    def _nr7y_old_name(cls):
+        return cls
+else:
+    _NR7Y_ALIASES = []
+    _nr7y_old_name = directory.model_compat(
+        "Quansheng", "UV-K1 & UV-K5 V3 (F4HWN Fusion)", "NR7Y")
+
+
 @directory.register
-@directory.model_compat("Quansheng", "UV-K1 & UV-K5 V3 (F4HWN Fusion)", "NR7Y")
+@_nr7y_old_name
 class UVK5_NR7Y_Fusion(UVK5RadioEgzumer):
     """Quansheng UV-K1/K5v3 with F4HWN Fusion + Brass CW firmware"""
     VENDOR = "Quansheng"
     MODEL = "UV-K1 & UV-K5 V3 (F4HWN Fusion)"
     VARIANT = "Brass"
+    ALIASES = _NR7Y_ALIASES
 
     # ------------------------------------------------------------------ features
 
